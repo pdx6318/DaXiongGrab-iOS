@@ -21,7 +21,6 @@ struct AccountCardView: View {
 
     @Bindable private var store = DXStore.shared
     @State private var collapsed: Bool
-    @State private var cookieExpanded = false
     @State private var showDeleteConfirm = false
 
     init(account: Account,
@@ -91,6 +90,9 @@ struct AccountCardView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.textPrimary)
                         .lineLimit(1)
+                    Text(account.hasSession ? "已登录" : "未登录")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(account.hasSession ? AppTheme.state("success") : AppTheme.state("warn"))
                     Text(effectiveState.text + (effectiveState == .scheduled || effectiveState == .waiting
                                                 ? " \(DXConfig.formatClock(targetAt))" : ""))
                         .font(.caption2)
@@ -134,43 +136,10 @@ struct AccountCardView: View {
                     .dxInput(monospaced: true)
                     .frame(width: 118)
                     .disabled(isActive)
-                Button("登录") { onLogin() }
+                Button("登陆") { onLogin() }
                     .buttonStyle(DXOutlineButton())
                     .disabled(isActive)
                 Spacer(minLength: 0)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Button {
-                        withAnimation { cookieExpanded.toggle() }
-                    } label: {
-                        Text(cookieExpanded ? "Cookie ▴" : "Cookie ▾")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                    .buttonStyle(.plain)
-                    if !account.hasSession {
-                        Text("未登录")
-                            .font(.caption2)
-                            .foregroundStyle(AppTheme.state("warn"))
-                    } else {
-                        Text("已登录")
-                            .font(.caption2)
-                            .foregroundStyle(AppTheme.state("success"))
-                    }
-                }
-                if cookieExpanded {
-                    TextField("PHPSESSID（登录后自动填入）", text: $store[accountID: account.id, field: \.session])
-                        .textFieldStyle(.plain)
-                        .dxInput()
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                        .disabled(isActive)
-                    Text("Cookie 仅保存在本机；登录成功后自动显示用户名，无需手动填写")
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.textHint)
-                }
             }
 
             if effectiveState == .scheduled || effectiveState == .waiting {

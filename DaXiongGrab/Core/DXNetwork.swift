@@ -41,8 +41,18 @@ enum DXNetwork {
         cfg.httpMaximumConnectionsPerHost = 10
         cfg.timeoutIntervalForRequest = DXConfig.readTimeout
         cfg.timeoutIntervalForResource = 30
+        cfg.httpCookieStorage = .shared
+        cfg.httpCookieAcceptPolicy = .always
         return URLSession(configuration: cfg, delegate: NoRedirectDelegate(), delegateQueue: nil)
     }()
+
+    /// 登录前清空站点旧 Cookie，避免 HTTPCookieStorage 中残留上一个账号的 PHPSESSID
+    static func clearSiteCookies() {
+        let storage = HTTPCookieStorage.shared
+        for cookie in storage.cookies ?? [] where cookie.domain.contains("yiyihaowu.cn") {
+            storage.deleteCookie(cookie)
+        }
+    }
 
     static func baseHeaders(cookie: String? = nil, accept: String = DXConfig.acceptJSON) -> [String: String] {
         var h: [String: String] = [
@@ -82,6 +92,9 @@ enum DXNetwork {
     }
 
     private static func send(_ req: URLRequest) async throws -> DXResponse {
+        // 所有业务请求都显式传 Cookie 头，禁止 URLSession 自动附加其他账号的会话
+        var req = req
+        req.httpShouldSetCookies = false
         let localBefore = Int64(Date().timeIntervalSince1970 * 1000.0)
         do {
             let (data, response) = try await shared.data(for: req)
@@ -89,13 +102,18 @@ enum DXNetwork {
             let http = response as? HTTPURLResponse
             let text = String(data: data, encoding: .utf8)
                 ?? String(decoding: data, as: UTF8.self)
-            let cookies: [String]
-            if let raw = http?.allHeaderFields.first(where: { ($0.key as? String)?.lowercased() == "set-cookie" })?.value {
-                if let arr = raw as? [String] { cookies = arr }
-                else if let str = raw as? String { cookies = [str] }
-                else { cookies = [String(describing: raw)] }
-            } else {
-                cookies = []
+            var cookies: [String] = []
+            // iOS 的 allHeaderFields 对多个 Set-Cookie 可能只保留一个，需同时读取 HTTPCookieStorage
+            for (key, value) in http?.allHeaderFields ?? [:] {
+                guard (key as? String)?.lowercased() == "set-cookie" else { continue }
+                if let arr = value as? [String] { cookies.append(contentsOf: arr) }
+                else { cookies.append(String(describing: value)) }
+            }
+            if let url = req.url {
+                let stored = (HTTPCookieStorage.shared.cookies(for: url) ?? [])
+                    .filter { $0.name == DXConfig.cookieName }
+                    .map { "\(DXConfig.cookieName)=\($0.value)" }
+                cookies.append(contentsOf: stored)
             }
             return DXResponse(
                 status: http?.statusCode ?? 0,

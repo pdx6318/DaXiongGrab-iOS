@@ -36,7 +36,8 @@ enum DXConfig {
         "活动暂未上线，敬请期待!",
         "您暂时无法领取该任务",
         "同一IP30内只能在同一店铺下单一次",
-        "今日单量已到上限"
+        "今日单量已到上限",
+        "您近30天"
     ]
 
     static let orderListBody = "{\"status\":1,\"page_num\":20,\"order_type\":1,\"shop_type\":\"0\","

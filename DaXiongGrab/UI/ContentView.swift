@@ -153,7 +153,7 @@ struct ContentView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Text("抢")
+            Text("淘")
                 .font(.title.weight(.bold))
                 .foregroundStyle(.white)
                 .frame(width: 46, height: 46)
@@ -200,33 +200,18 @@ struct ContentView: View {
             Text(subtitle)
                 .font(.caption)
                 .foregroundStyle(AppTheme.textSecondary)
-            Divider()
-            Toggle(isOn: Binding(
-                get: { store.keepAliveEnabled },
-                set: { scheduler.setKeepAliveEnabled($0) }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("后台定时保活（静音音频）")
-                        .font(.subheadline.weight(.medium))
-                    Text("仅定时任务 / 抢购进行中启用，锁屏也能准点开抢；自签名安装适用")
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.textHint)
-                }
-            }
-            .tint(AppTheme.brand)
         }
         .dxCard()
     }
 
     private var toolbar: some View {
-        HStack(spacing: 10) {
+        HStack {
+            Spacer()
             Button("+ 添加账号") {
                 store.addAccount()
                 store.log("系统", "已添加账号")
             }
             .buttonStyle(DXPrimaryButton())
-            Button("0元购预告 ›") { productTarget = ProductTarget(accountID: nil) }
-                .buttonStyle(DXOutlineButton())
         }
     }
 

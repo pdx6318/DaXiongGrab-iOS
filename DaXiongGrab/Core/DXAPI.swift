@@ -35,6 +35,7 @@ enum DXAPI {
             res.message = "登录地址生成失败"
             return res
         }
+        DXNetwork.clearSiteCookies()
         do {
             let resp = try await DXNetwork.post(
                 url: url, body: "{}",
@@ -62,9 +63,20 @@ enum DXAPI {
                 return res
             }
             var session = DXNetwork.sessionFromCookies(resp.setCookies)
-            if session.isEmpty { session = (data["session"] as? String)?.trimmingCharacters(in: .whitespaces) ?? "" }
+            if session.isEmpty {
+                for key in ["session", "session_id", "PHPSESSID", "phpsessid", "sid"] {
+                    if let raw = data[key] as? String, let value = DXConfig.extractSessionValue(raw) {
+                        session = value
+                        break
+                    }
+                }
+            }
+            if session.isEmpty, let raw = root["session"] as? String,
+               let value = DXConfig.extractSessionValue(raw) {
+                session = value
+            }
             guard !session.isEmpty else {
-                res.message = "登录成功但未返回会话 Cookie"
+                res.message = "登录成功但未返回会话 Cookie，请改用网页登录 / 手动 Cookie"
                 return res
             }
             res.ok = true
