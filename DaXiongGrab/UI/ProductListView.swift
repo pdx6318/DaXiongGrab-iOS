@@ -38,7 +38,7 @@ struct ProductListView: View {
             .padding(.vertical, 8)
             .background(AppTheme.card)
 
-            if let toast = toast, !toast.isEmpty {
+            if !toast.isEmpty {
                 Text(toast)
                     .font(.caption)
                     .foregroundStyle(.white)
@@ -54,7 +54,7 @@ struct ProductListView: View {
                     if loading && items.isEmpty {
                         HStack { ProgressView(); Text("正在加载 0元购 即将开始商品…").font(.subheadline) }
                             .padding(.top, 40)
-                    } else if let errorText = errorText, items.isEmpty {
+                    } else if !errorText.isEmpty && items.isEmpty {
                         VStack(spacing: 8) {
                             Text("加载失败：\(errorText)\n点击重试")
                                 .font(.subheadline)

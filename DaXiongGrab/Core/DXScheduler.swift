@@ -282,6 +282,7 @@ final class DXScheduler {
                 accountID: accountID,
                 productID: productID,
                 session: session,
+                accountName: name,
                 durationSec: DXConfig.durationSec,
                 log: { line in
                     Task { @MainActor in DXStore.shared.log(name, line) }

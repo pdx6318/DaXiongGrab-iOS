@@ -1,9 +1,12 @@
 import SwiftUI
 
-private struct H5Target: Identifiable {
+private struct H5Target: Identifiable, Hashable {
     let id = UUID()
     let account: Account
     let kind: H5Kind
+
+    static func == (lhs: H5Target, rhs: H5Target) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 private struct ProductTarget: Identifiable {

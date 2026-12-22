@@ -69,7 +69,7 @@ enum DXAPI {
             }
             res.ok = true
             res.session = session
-            res.userID = (data["id"] as? NSNumber)?.longLongValue ?? 0
+            res.userID = (data["id"] as? NSNumber)?.int64Value ?? 0
             res.username = firstNonEmpty(in: data, keys: ["account", "username", "nickname", "name"])
             if let jsonData = try? JSONSerialization.data(withJSONObject: data, options: []),
                let json = String(data: jsonData, encoding: .utf8) {
@@ -202,7 +202,7 @@ enum DXAPI {
             guard !data.isEmpty else { return false }
             var match: [String: Any]? = nil
             for row in data {
-                let tid = String((row["t_id"] as? NSNumber)?.longLongValue ?? 0)
+                let tid = String((row["t_id"] as? NSNumber)?.int64Value ?? 0)
                 if tid == product.tId { match = row; break }
                 let start = row["task_start"] as? String ?? ""
                 if match == nil && !product.startRaw.isEmpty && start.hasPrefix(product.startRaw) {
@@ -237,7 +237,8 @@ enum DXAPI {
             let resp = try await DXNetwork.post(
                 url: DXConfig.orderListURL(),
                 body: DXConfig.orderListBody,
-                headers: DXNetwork.baseHeaders(cookie: DXConfig.formatCookie(session), contentType: "application/json"),
+                headers: DXNetwork.baseHeaders(cookie: DXConfig.formatCookie(session))
+                    .merging(["Content-Type": "application/json"]) { _, new in new },
                 timeout: 4.0
             )
             guard let root = dict(resp.text),
@@ -271,12 +272,12 @@ enum DXAPI {
     }
 
     private static func parseProduct(_ o: [String: Any]) -> Product? {
-        let tid = String((o["t_id"] as? NSNumber)?.longLongValue ?? 0)
+        let tid = String((o["t_id"] as? NSNumber)?.int64Value ?? 0)
         guard tid != "0", !tid.isEmpty else { return nil }
         let raw = (o["task_start"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return Product(
             tId: tid,
-            paId: (o["pa_id"] as? NSNumber)?.longLongValue ?? 0,
+            paId: (o["pa_id"] as? NSNumber)?.int64Value ?? 0,
             title: (o["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
             imgUrl: (o["img"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
             price: (o["price"] as? NSNumber)?.doubleValue ?? 0,

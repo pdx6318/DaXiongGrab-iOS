@@ -89,7 +89,14 @@ enum DXNetwork {
             let http = response as? HTTPURLResponse
             let text = String(data: data, encoding: .utf8)
                 ?? String(decoding: data, as: UTF8.self)
-            let cookies = http?.headers.values(forHeaderField: "Set-Cookie") ?? []
+            let cookies: [String]
+            if let raw = http?.allHeaderFields.first(where: { ($0.key as? String)?.lowercased() == "set-cookie" })?.value {
+                if let arr = raw as? [String] { cookies = arr }
+                else if let str = raw as? String { cookies = [str] }
+                else { cookies = [String(describing: raw)] }
+            } else {
+                cookies = []
+            }
             return DXResponse(
                 status: http?.statusCode ?? 0,
                 text: text,

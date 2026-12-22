@@ -134,11 +134,15 @@ struct AccountCardView: View {
             }
 
             HStack(spacing: 8) {
-                Button(isActive ? "停止" : "运行") {
-                    if isActive { onStop() } else { onRun() }
+                if isActive {
+                    Button("停止") { onStop() }
+                        .buttonStyle(DXSecondaryButton())
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Button("运行") { onRun() }
+                        .buttonStyle(DXPrimaryButton())
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(isActive ? DXSecondaryButton() : DXPrimaryButton())
-                .frame(maxWidth: .infinity)
 
                 Button(accountsActive ? "定时运行中..." : "定时运行") {
                     if accountsActive { onStop() } else { onSchedule() }
