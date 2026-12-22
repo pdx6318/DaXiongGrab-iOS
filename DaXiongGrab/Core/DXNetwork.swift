@@ -43,6 +43,8 @@ enum DXNetwork {
         cfg.timeoutIntervalForResource = 30
         cfg.httpCookieStorage = .shared
         cfg.httpCookieAcceptPolicy = .always
+        // 会话级关闭自动附带 Cookie：所有业务请求都显式传 Cookie 头，避免多账号串号
+        cfg.httpShouldSetCookies = false
         return URLSession(configuration: cfg, delegate: NoRedirectDelegate(), delegateQueue: nil)
     }()
 
@@ -92,9 +94,7 @@ enum DXNetwork {
     }
 
     private static func send(_ req: URLRequest) async throws -> DXResponse {
-        // 所有业务请求都显式传 Cookie 头，禁止 URLSession 自动附加其他账号的会话
-        var req = req
-        req.httpShouldSetCookies = false
+        // 所有业务请求都显式传 Cookie 头（会话级已关闭自动附带，兼容旧 SDK）
         let localBefore = Int64(Date().timeIntervalSince1970 * 1000.0)
         do {
             let (data, response) = try await shared.data(for: req)
