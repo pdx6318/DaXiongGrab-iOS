@@ -40,7 +40,7 @@ struct ContentView: View {
                     statusCard
 
                     if store.accounts.isEmpty {
-                        Text("暂无账号，点击右上角「+ 添加账号」创建")
+                        Text("暂无账号，点击「+ 添加账号」创建")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textHint)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -175,15 +175,18 @@ struct ContentView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 4)
+            }
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
+            HStack {
+                Spacer()
                 Button("+ 添加账号") {
                     store.addAccount()
                     store.log("系统", "已添加账号")
                 }
                 .buttonStyle(DXPrimaryButton(compact: true))
             }
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(AppTheme.textSecondary)
         }
         .dxCard()
     }

@@ -385,12 +385,19 @@ final class DXScheduler {
     }
 
     func syncKeepAlive() {
-        let needed = DXStore.shared.keepAliveEnabled
-            && (!DXStore.shared.jobs.isEmpty || !runningAccountIDs.isEmpty)
+        // 保活始终跟随「有定时任务或正在抢购」，不依赖历史版本保存的开关值，避免旧数据把它关掉
+        DXStore.shared.keepAliveEnabled = true
+        let needed = !DXStore.shared.jobs.isEmpty || !runningAccountIDs.isEmpty
         if needed {
             if !keepAliveActive { DXKeepAlive.shared.start(); keepAliveActive = true }
         } else {
             if keepAliveActive { DXKeepAlive.shared.stop(); keepAliveActive = false }
         }
+    }
+
+    /// 进后台 / 回前台时补一次保活确认，并把状态写进日志便于排查
+    func ensureKeepAliveRunning() {
+        guard keepAliveActive else { return }
+        DXKeepAlive.shared.ensureRunning()
     }
 }

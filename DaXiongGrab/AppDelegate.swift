@@ -14,6 +14,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationDidEnterBackground(_ application: UIApplication) {
         // 多争取一段后台执行时间；静音音频保活开启时由音频会话持续保持进程存活
+        Task { @MainActor in
+            DXScheduler.shared.ensureKeepAliveRunning()
+            if DXScheduler.shared.keepAliveActive {
+                DXStore.shared.log("系统", "进入后台 · 保活音频\(DXKeepAlive.shared.isPlaying ? "播放中" : "未播放")")
+            }
+        }
         guard backgroundTask == .invalid else { return }
         backgroundTask = application.beginBackgroundTask(withName: "dx_keepalive") { [weak self] in
             guard let self = self else { return }
@@ -23,6 +29,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ application: UIApplication) {
+        Task { @MainActor in
+            DXScheduler.shared.ensureKeepAliveRunning()
+            if DXScheduler.shared.keepAliveActive {
+                DXStore.shared.log("系统", "回到前台 · 保活音频\(DXKeepAlive.shared.isPlaying ? "播放中" : "已停止")")
+            }
+        }
         guard backgroundTask != .invalid else { return }
         application.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid

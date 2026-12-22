@@ -43,12 +43,12 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/DaXiongGrab.app Payload/
-          zip -qry DaXiongGrab-1.0.3-unsigned.ipa Payload
-          ls -lh DaXiongGrab-1.0.3-unsigned.ipa
+          zip -qry DaXiongGrab-1.0.4-unsigned.ipa Payload
+          ls -lh DaXiongGrab-1.0.4-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: DaXiongGrab-1.0.3-unsigned-ipa
-          path: DaXiongGrab-1.0.3-unsigned.ipa
+          name: DaXiongGrab-1.0.4-unsigned-ipa
+          path: DaXiongGrab-1.0.4-unsigned.ipa
           if-no-files-found: error
