@@ -237,7 +237,7 @@ private struct ProductRow: View {
             Spacer(minLength: 2)
             Button("定时") { onTap() }
                 .buttonStyle(DXOutlineButton())
-                .frame(width: 62)
+                .frame(width: 56)
         }
         .padding(12)
         .background(AppTheme.card)

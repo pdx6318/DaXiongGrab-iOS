@@ -29,13 +29,14 @@ struct ContentView: View {
     @State private var loginTarget: LoginTarget?
     @State private var logExpanded = true
     @State private var showDisclaimer = false
+    @State private var resultNotice: DXResultNotice?
 
     private var scheduler: DXScheduler { DXScheduler.shared }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     header
 
                     statusCard
@@ -89,8 +90,9 @@ struct ContentView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("0元购预告 ›") { productTarget = ProductTarget(accountID: nil) }
-                        .font(.subheadline)
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppTheme.brand)
+                        .buttonStyle(.plain)
                 }
             }
             .navigationDestination(item: $h5Target) { target in
@@ -128,6 +130,23 @@ struct ContentView: View {
                 if let id = output.object as? UUID, let account = store.account(id) {
                     h5Target = H5Target(account: account, kind: .task)
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .dxResultNotice)) { output in
+                if let notice = output.object as? DXResultNotice {
+                    resultNotice = notice
+                }
+            }
+            .alert(item: $resultNotice) { notice in
+                Alert(
+                    title: Text(notice.title),
+                    message: Text(notice.body),
+                    primaryButton: .default(Text("去任务中心")) {
+                        if let account = store.account(notice.accountID) {
+                            h5Target = H5Target(account: account, kind: .task)
+                        }
+                    },
+                    secondaryButton: .cancel(Text("知道了"))
+                )
             }
         }
     }

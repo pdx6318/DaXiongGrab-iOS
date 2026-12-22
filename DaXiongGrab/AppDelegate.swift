@@ -2,11 +2,13 @@ import UIKit
 import UserNotifications
 
 final class AppDelegate: UIResponder, UIApplicationDelegate {
+    // UNUserNotificationCenter.delegate 是 weak，必须强引用，否则前台通知不会展示
+    private let notificationDelegate = DXNotificationDelegate()
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        UNUserNotificationCenter.current().delegate = DXNotificationDelegate()
+        UNUserNotificationCenter.current().delegate = notificationDelegate
         return true
     }
 

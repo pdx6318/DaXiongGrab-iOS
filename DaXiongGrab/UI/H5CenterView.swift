@@ -28,6 +28,8 @@ struct H5CenterView: View {
                 Spacer()
                 Button("刷新") { reloadToken += 1 }
             }
+            .font(.subheadline)
+            .foregroundStyle(AppTheme.brand)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(AppTheme.card)

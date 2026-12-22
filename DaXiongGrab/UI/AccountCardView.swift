@@ -20,8 +20,30 @@ struct AccountCardView: View {
     var onDelete: () -> Void
 
     @Bindable private var store = DXStore.shared
+    @State private var collapsed: Bool
     @State private var cookieExpanded = false
     @State private var showDeleteConfirm = false
+
+    init(account: Account,
+         displayName: String,
+         onLogin: @escaping () -> Void,
+         onRun: @escaping () -> Void,
+         onStop: @escaping () -> Void,
+         onSchedule: @escaping () -> Void,
+         onOpenProducts: @escaping () -> Void,
+         onOpenH5: @escaping (H5Kind) -> Void,
+         onDelete: @escaping () -> Void) {
+        self.account = account
+        self.displayName = displayName
+        self.onLogin = onLogin
+        self.onRun = onRun
+        self.onStop = onStop
+        self.onSchedule = onSchedule
+        self.onOpenProducts = onOpenProducts
+        self.onOpenH5 = onOpenH5
+        self.onDelete = onDelete
+        _collapsed = State(initialValue: UserDefaults.standard.bool(forKey: "dx_collapsed_\(account.id.uuidString)"))
+    }
 
     private var scheduler: DXScheduler { DXScheduler.shared }
     private var isActive: Bool {
@@ -42,44 +64,80 @@ struct AccountCardView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(AppTheme.state(effectiveState.colorName))
-                    .frame(width: 9, height: 9)
-                Text(displayName)
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.textPrimary)
-                Text(effectiveState.text + (effectiveState == .scheduled || effectiveState == .waiting
-                                            ? " \(DXConfig.formatClock(targetAt))" : ""))
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.state(effectiveState.colorName))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Button("我的 ›") { onOpenH5(.mine) }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(AppTheme.brand)
-                Button("任务 ›") { onOpenH5(.task) }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(AppTheme.brand)
-                Button {
-                    showDeleteConfirm = true
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.caption)
+        VStack(alignment: .leading, spacing: 10) {
+            headerRow
+
+            if !collapsed {
+                contentRows
+            }
+        }
+        .dxCard()
+        .confirmationDialog("删除该账号？", isPresented: $showDeleteConfirm) {
+            Button("删除", role: .destructive) { onDelete() }
+            Button("取消", role: .cancel) {}
+        }
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { toggleCollapsed() }
+            } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(AppTheme.state(effectiveState.colorName))
+                        .frame(width: 8, height: 8)
+                    Text(displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                    Text(effectiveState.text + (effectiveState == .scheduled || effectiveState == .waiting
+                                                ? " \(DXConfig.formatClock(targetAt))" : ""))
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.state(effectiveState.colorName))
+                        .lineLimit(1)
+                    Image(systemName: collapsed ? "chevron.down" : "chevron.up")
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(AppTheme.textHint)
                 }
-                .disabled(isActive)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
+            Spacer(minLength: 2)
+            Button("我的 ›") { onOpenH5(.mine) }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppTheme.brand)
+                .buttonStyle(.plain)
+            Button("任务 ›") { onOpenH5(.task) }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppTheme.brand)
+                .buttonStyle(.plain)
+            Button {
+                showDeleteConfirm = true
+            } label: {
+                Image(systemName: "trash")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textHint)
+            }
+            .buttonStyle(.plain)
+            .disabled(isActive)
+        }
+    }
+
+    private var contentRows: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 TextField("商品ID", text: $store[accountID: account.id, field: \.productId])
                     .keyboardType(.numberPad)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .dxInput(monospaced: true)
+                    .frame(width: 118)
                     .disabled(isActive)
                 Button("登录") { onLogin() }
                     .buttonStyle(DXOutlineButton())
                     .disabled(isActive)
+                Spacer(minLength: 0)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -91,6 +149,7 @@ struct AccountCardView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(AppTheme.textSecondary)
                     }
+                    .buttonStyle(.plain)
                     if !account.hasSession {
                         Text("未登录")
                             .font(.caption2)
@@ -103,7 +162,8 @@ struct AccountCardView: View {
                 }
                 if cookieExpanded {
                     TextField("PHPSESSID（登录后自动填入）", text: $store[accountID: account.id, field: \.session])
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
+                        .dxInput()
                         .autocapitalization(.none)
                         .disableAutocorrection(true)
                         .disabled(isActive)
@@ -113,7 +173,6 @@ struct AccountCardView: View {
                 }
             }
 
-            // 定时说明
             if effectiveState == .scheduled || effectiveState == .waiting {
                 let left = targetAt - store.nowServerMs
                 Text(left > 0 ? "还有 \(DXConfig.countdown(left)) · \(account.displayProduct)" : "即将开始…")
@@ -130,7 +189,8 @@ struct AccountCardView: View {
             } else {
                 Button("点此从 0元购 商品列表选商品定时") { onOpenProducts() }
                     .font(.caption)
-                    .foregroundStyle(AppTheme.textHint)
+                    .foregroundStyle(AppTheme.brand)
+                    .buttonStyle(.plain)
             }
 
             HStack(spacing: 8) {
@@ -151,48 +211,50 @@ struct AccountCardView: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .dxCard()
-        .confirmationDialog("删除该账号？", isPresented: $showDeleteConfirm) {
-            Button("删除", role: .destructive) { onDelete() }
-            Button("取消", role: .cancel) {}
-        }
+    }
+
+    private func toggleCollapsed() {
+        collapsed.toggle()
+        UserDefaults.standard.set(collapsed, forKey: "dx_collapsed_\(account.id.uuidString)")
     }
 }
 
 struct DXPrimaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(.footnote.weight(.semibold))
             .foregroundStyle(.white)
-            .frame(height: 42)
+            .frame(height: 36)
+            .padding(.horizontal, 12)
             .background(configuration.isPressed ? AppTheme.brandDark : AppTheme.brand)
-            .clipShape(RoundedRectangle(cornerRadius: 11))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
 struct DXSecondaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.semibold))
+            .font(.footnote.weight(.semibold))
             .foregroundStyle(AppTheme.textSecondary)
-            .frame(height: 42)
-            .background(AppTheme.bg)
-            .clipShape(RoundedRectangle(cornerRadius: 11))
+            .frame(height: 36)
+            .padding(.horizontal, 12)
+            .background(AppTheme.secondaryButtonBG)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
 struct DXOutlineButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.subheadline.weight(.medium))
+            .font(.footnote.weight(.medium))
             .foregroundStyle(AppTheme.brand)
-            .frame(height: 42)
+            .frame(height: 36)
             .padding(.horizontal, 12)
-            .background(configuration.isPressed ? AppTheme.brandSoft : Color.white)
+            .background(configuration.isPressed ? AppTheme.brandSoft : AppTheme.card)
             .overlay {
-                RoundedRectangle(cornerRadius: 11)
+                RoundedRectangle(cornerRadius: 10)
                     .stroke(AppTheme.brand, lineWidth: 1)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 11))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }

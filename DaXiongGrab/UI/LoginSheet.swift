@@ -34,12 +34,14 @@ struct LoginSheet: View {
                                 .foregroundStyle(AppTheme.textSecondary)
                             TextField("站点登录手机号", text: $phone)
                                 .keyboardType(.phonePad)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.plain)
+                                .dxInput()
                             Text("站点登录密码")
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.textSecondary)
                             SecureField("站点登录密码", text: $password)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.plain)
+                                .dxInput()
                             Button {
                                 Task { await doPasswordLogin() }
                             } label: {
@@ -79,7 +81,8 @@ struct LoginSheet: View {
                             }
                             HStack(spacing: 8) {
                                 TextField("也可手动粘贴 PHPSESSID", text: $manualCookie)
-                                    .textFieldStyle(.roundedBorder)
+                                    .textFieldStyle(.plain)
+                                    .dxInput()
                                     .autocapitalization(.none)
                                     .disableAutocorrection(true)
                                 Button("保存 Cookie") {
