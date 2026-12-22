@@ -1,0 +1,29 @@
+import SwiftUI
+
+@main
+struct DaXiongGrabApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .onAppear {
+                    DXScheduler.shared.bootstrap()
+                }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active:
+                Task { @MainActor in
+                    DXScheduler.shared.bootstrap()
+                    DXStore.shared.save()
+                }
+            case .background:
+                DXStore.shared.save()
+            default:
+                break
+            }
+        }
+    }
+}

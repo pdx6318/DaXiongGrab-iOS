@@ -1,0 +1,325 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B10000000000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* AppDelegate.swift */; };
+		B10000000000000000000002 /* DaXiongGrabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* DaXiongGrabApp.swift */; };
+		B10000000000000000000003 /* DXConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* DXConfig.swift */; };
+		B10000000000000000000004 /* DXModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* DXModels.swift */; };
+		B10000000000000000000005 /* DXNetwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* DXNetwork.swift */; };
+		B10000000000000000000006 /* DXClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* DXClock.swift */; };
+		B10000000000000000000007 /* DXAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* DXAPI.swift */; };
+		B10000000000000000000008 /* DXGrabEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* DXGrabEngine.swift */; };
+		B10000000000000000000009 /* DXStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* DXStore.swift */; };
+		B1000000000000000000000A /* DXKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000A /* DXKeepAlive.swift */; };
+		B1000000000000000000000B /* DXNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000B /* DXNotifications.swift */; };
+		B1000000000000000000000C /* DXScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000C /* DXScheduler.swift */; };
+		B1000000000000000000000D /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000D /* AppTheme.swift */; };
+		B1000000000000000000000E /* AccountCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000E /* AccountCardView.swift */; };
+		B1000000000000000000000F /* LoginSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000F /* LoginSheet.swift */; };
+		B10000000000000000000010 /* H5CenterView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* H5CenterView.swift */; };
+		B10000000000000000000011 /* ProductListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* ProductListView.swift */; };
+		B10000000000000000000012 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* ContentView.swift */; };
+		B10000000000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A10000000000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
+		A10000000000000000000002 /* DaXiongGrabApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DaXiongGrabApp.swift; sourceTree = "<group>"; };
+		A10000000000000000000003 /* DXConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXConfig.swift; sourceTree = "<group>"; };
+		A10000000000000000000004 /* DXModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXModels.swift; sourceTree = "<group>"; };
+		A10000000000000000000005 /* DXNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXNetwork.swift; sourceTree = "<group>"; };
+		A10000000000000000000006 /* DXClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXClock.swift; sourceTree = "<group>"; };
+		A10000000000000000000007 /* DXAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXAPI.swift; sourceTree = "<group>"; };
+		A10000000000000000000008 /* DXGrabEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXGrabEngine.swift; sourceTree = "<group>"; };
+		A10000000000000000000009 /* DXStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXStore.swift; sourceTree = "<group>"; };
+		A1000000000000000000000A /* DXKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXKeepAlive.swift; sourceTree = "<group>"; };
+		A1000000000000000000000B /* DXNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXNotifications.swift; sourceTree = "<group>"; };
+		A1000000000000000000000C /* DXScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXScheduler.swift; sourceTree = "<group>"; };
+		A1000000000000000000000D /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTheme.swift; sourceTree = "<group>"; };
+		A1000000000000000000000E /* AccountCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountCardView.swift; sourceTree = "<group>"; };
+		A1000000000000000000000F /* LoginSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginSheet.swift; sourceTree = "<group>"; };
+		A10000000000000000000010 /* H5CenterView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = H5CenterView.swift; sourceTree = "<group>"; };
+		A10000000000000000000011 /* ProductListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductListView.swift; sourceTree = "<group>"; };
+		A10000000000000000000012 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		A10000000000000000000013 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A10000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000020 /* DaXiongGrab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DaXiongGrab.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		F10000000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		C10000000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				C10000000000000000000002 /* DaXiongGrab */,
+				C10000000000000000000006 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C10000000000000000000002 /* DaXiongGrab */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000002 /* DaXiongGrabApp.swift */,
+				A10000000000000000000001 /* AppDelegate.swift */,
+				C10000000000000000000003 /* Core */,
+				C10000000000000000000004 /* UI */,
+				A10000000000000000000013 /* Assets.xcassets */,
+				A10000000000000000000014 /* Info.plist */,
+			);
+			path = DaXiongGrab;
+			sourceTree = "<group>";
+		};
+		C10000000000000000000003 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000003 /* DXConfig.swift */,
+				A10000000000000000000004 /* DXModels.swift */,
+				A10000000000000000000005 /* DXNetwork.swift */,
+				A10000000000000000000006 /* DXClock.swift */,
+				A10000000000000000000007 /* DXAPI.swift */,
+				A10000000000000000000008 /* DXGrabEngine.swift */,
+				A10000000000000000000009 /* DXStore.swift */,
+				A1000000000000000000000A /* DXKeepAlive.swift */,
+				A1000000000000000000000B /* DXNotifications.swift */,
+				A1000000000000000000000C /* DXScheduler.swift */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		C10000000000000000000004 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				A1000000000000000000000D /* AppTheme.swift */,
+				A10000000000000000000012 /* ContentView.swift */,
+				A1000000000000000000000E /* AccountCardView.swift */,
+				A1000000000000000000000F /* LoginSheet.swift */,
+				A10000000000000000000010 /* H5CenterView.swift */,
+				A10000000000000000000011 /* ProductListView.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		C10000000000000000000006 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000020 /* DaXiongGrab.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		T10000000000000000000001 /* DaXiongGrab */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E10000000000000000000002 /* Build configuration list for PBXNativeTarget "DaXiongGrab" */;
+			buildPhases = (
+				S10000000000000000000001 /* Sources */,
+				F10000000000000000000001 /* Frameworks */,
+				R10000000000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = DaXiongGrab;
+			productName = DaXiongGrab;
+			productReference = A10000000000000000000020 /* DaXiongGrab.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		P10000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					T10000000000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = E10000000000000000000001 /* Build configuration list for PBXProject "DaXiongGrab" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				zh_CN,
+				en,
+				Base,
+			);
+			mainGroup = C10000000000000000000001;
+			productRefGroup = C10000000000000000000006 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				T10000000000000000000001 /* DaXiongGrab */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		R10000000000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000000000000000000013 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		S10000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B10000000000000000000002 /* DaXiongGrabApp.swift in Sources */,
+				B10000000000000000000001 /* AppDelegate.swift in Sources */,
+				B10000000000000000000003 /* DXConfig.swift in Sources */,
+				B10000000000000000000004 /* DXModels.swift in Sources */,
+				B10000000000000000000005 /* DXNetwork.swift in Sources */,
+				B10000000000000000000006 /* DXClock.swift in Sources */,
+				B10000000000000000000007 /* DXAPI.swift in Sources */,
+				B10000000000000000000008 /* DXGrabEngine.swift in Sources */,
+				B10000000000000000000009 /* DXStore.swift in Sources */,
+				B1000000000000000000000A /* DXKeepAlive.swift in Sources */,
+				B1000000000000000000000B /* DXNotifications.swift in Sources */,
+				B1000000000000000000000C /* DXScheduler.swift in Sources */,
+				B1000000000000000000000D /* AppTheme.swift in Sources */,
+				B10000000000000000000012 /* ContentView.swift in Sources */,
+				B1000000000000000000000E /* AccountCardView.swift in Sources */,
+				B1000000000000000000000F /* LoginSheet.swift in Sources */,
+				B10000000000000000000010 /* H5CenterView.swift in Sources */,
+				B10000000000000000000011 /* ProductListView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		XC10000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		XC10000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		XC10000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DaXiongGrab/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.daxiong.grab.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		XC10000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = DaXiongGrab/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.daxiong.grab.ios;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		E10000000000000000000001 /* Build configuration list for PBXProject "DaXiongGrab" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				XC10000000000000000000001 /* Debug */,
+				XC10000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E10000000000000000000002 /* Build configuration list for PBXNativeTarget "DaXiongGrab" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				XC10000000000000000000003 /* Debug */,
+				XC10000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = P10000000000000000000001 /* Project object */;
+}

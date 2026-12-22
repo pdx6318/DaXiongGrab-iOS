@@ -1,0 +1,363 @@
+import Foundation
+
+enum DXAPIError: LocalizedError {
+    case message(String)
+    var errorDescription: String? {
+        switch self { case .message(let s): return s }
+    }
+}
+
+/// 站点接口层，逐项对应安卓 v2.16.0 的 LoginApi / UserInfoFetcher / ProductApi / GrabEngine。
+enum DXAPI {
+    private static let nameKeys = [
+        "username", "user_name", "userName", "account", "user_account",
+        "nickname", "nick_name", "nickName", "nick",
+        "real_name", "realName", "truename", "true_name", "name"
+    ]
+
+    // MARK: - 账号密码登录
+
+    /// POST /sys/login?user=手机号&pwd=密码&platform=2c，body "{}"
+    static func login(phone: String, password: String) async -> LoginResult {
+        var res = LoginResult()
+        let p = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty, !password.isEmpty else {
+            res.message = "请输入手机号和密码"
+            return res
+        }
+        var comps = URLComponents(string: DXConfig.baseURL + "/sys/login")!
+        comps.queryItems = [
+            URLQueryItem(name: "user", value: p),
+            URLQueryItem(name: "pwd", value: password),
+            URLQueryItem(name: "platform", value: "2c")
+        ]
+        guard let url = comps.url else {
+            res.message = "登录地址生成失败"
+            return res
+        }
+        do {
+            let resp = try await DXNetwork.post(
+                url: url, body: "{}",
+                headers: DXNetwork.baseHeaders().merging(["Content-Type": "application/json"]) { _, new in new },
+                timeout: DXConfig.connectTimeout
+            )
+            guard (200..<300).contains(resp.status) else {
+                res.message = "HTTP \(resp.status)"
+                return res
+            }
+            guard let root = dict(resp.text) else {
+                res.message = "登录响应解析失败"
+                return res
+            }
+            let error = root["error"] as? [String: Any]
+            let errno = (error?["errno"] as? NSNumber)?.intValue ?? 0
+            let data = root["data"] as? [String: Any]
+            guard errno == 200, let data = data else {
+                let umsg = error?["usermsg"] as? String ?? ""
+                let emsg = error?["errmsg"] as? String ?? ""
+                let tmsg = root["msg"] as? String ?? ""
+                let msg = !umsg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? umsg
+                    : (!emsg.isEmpty ? emsg : tmsg)
+                res.message = msg.isEmpty ? "errno=\(errno)" : msg
+                return res
+            }
+            var session = DXNetwork.sessionFromCookies(resp.setCookies)
+            if session.isEmpty { session = (data["session"] as? String)?.trimmingCharacters(in: .whitespaces) ?? "" }
+            guard !session.isEmpty else {
+                res.message = "登录成功但未返回会话 Cookie"
+                return res
+            }
+            res.ok = true
+            res.session = session
+            res.userID = (data["id"] as? NSNumber)?.longLongValue ?? 0
+            res.username = firstNonEmpty(in: data, keys: ["account", "username", "nickname", "name"])
+            if let jsonData = try? JSONSerialization.data(withJSONObject: data, options: []),
+               let json = String(data: jsonData, encoding: .utf8) {
+                res.userJson = json
+            }
+            return res
+        } catch {
+            res.message = error.localizedDescription
+            return res
+        }
+    }
+
+    // MARK: - 用户名 / 会话复验
+
+    /// GET /u/info
+    static func checkSession(_ session: String) async -> SessionState {
+        guard !session.isEmpty else { return .invalid }
+        do {
+            let resp = try await DXNetwork.get(
+                url: URL(string: DXConfig.baseURL + "/u/info"),
+                headers: DXNetwork.baseHeaders(cookie: DXConfig.formatCookie(session)),
+                timeout: 1.5
+            )
+            if resp.status == 401 || resp.status == 403 || (300..<400).contains(resp.status) { return .invalid }
+            guard resp.status == 200 else { return .unknown }
+            guard let root = dict(resp.text) else { return .unknown }
+            let error = root["error"] as? [String: Any]
+            let errno = (error?["errno"] as? NSNumber)?.intValue ?? 0
+            if errno == 431 { return .invalid }
+            if error == nil || errno == 0 {
+                if root["data"] != nil || !firstNonEmpty(in: root, keys: nameKeys).isEmpty { return .valid }
+            }
+            return .unknown
+        } catch {
+            return .unknown
+        }
+    }
+
+    static func fetchDisplayName(_ session: String) async -> String {
+        guard !session.isEmpty else { return "" }
+        do {
+            let resp = try await DXNetwork.get(
+                url: URL(string: DXConfig.baseURL + "/u/info"),
+                headers: DXNetwork.baseHeaders(cookie: DXConfig.formatCookie(session)),
+                timeout: 4.0
+            )
+            guard resp.status == 200, let root = dict(resp.text) else { return "" }
+            let error = root["error"] as? [String: Any]
+            if (error?["errno"] as? NSNumber)?.intValue == 431 { return "" }
+            let data = root["data"] as? [String: Any] ?? root
+            var name = firstNonEmpty(in: data, keys: nameKeys)
+            if name.isEmpty, let user = data["user"] as? [String: Any] {
+                name = firstNonEmpty(in: user, keys: nameKeys)
+            }
+            if name.isEmpty {
+                for key in ["userinfo", "userInfo"] {
+                    if let info = data[key] as? [String: Any] {
+                        name = firstNonEmpty(in: info, keys: nameKeys)
+                        if !name.isEmpty { break }
+                    }
+                }
+            }
+            return name
+        } catch {
+            return ""
+        }
+    }
+
+    // MARK: - 0元购预告
+
+    /// 向 /pa/index 发一个最小请求，只取响应头 Date 校准时钟
+    static func fetchServerOffset() async throws -> Int64 {
+        let body = "{\"type\":2,\"is_family\":null,\"module_type\":1,\"page_no\":1,"
+            + "\"page_size\":1,\"keywords\":\"\",\"status\":2}"
+        let resp = try await DXNetwork.post(
+            url: URL(string: DXConfig.baseURL + "/pa/index"),
+            body: body,
+            headers: DXNetwork.baseHeaders().merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
+            timeout: 3.0
+        )
+        guard let serverDate = resp.serverDateMs else {
+            throw DXAPIError.message("服务器响应缺少时间信息")
+        }
+        let offset = serverDate - resp.localMidMs
+        guard abs(offset) <= 12 * 3600 * 1000 else {
+            throw DXAPIError.message("服务器时间偏差异常")
+        }
+        return offset
+    }
+
+    static func fetchUpcoming(pageNo: Int, pageSize: Int) async throws -> (items: [Product], total: Int, offsetMs: Int64?) {
+        let body = "{\"type\":2,\"is_family\":null,\"module_type\":1,\"page_no\":\(pageNo),"
+            + "\"page_size\":\(pageSize),\"keywords\":\"\",\"status\":2}"
+        let resp = try await DXNetwork.post(
+            url: URL(string: DXConfig.baseURL + "/pa/index"),
+            body: body,
+            headers: DXNetwork.baseHeaders().merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
+            timeout: 10.0
+        )
+        let root = try parseRoot(resp.text)
+        var items: [Product] = []
+        let data = root["data"] as? [[String: Any]] ?? []
+        for o in data {
+            guard let p = parseProduct(o) else { continue }
+            items.append(p)
+        }
+        var total = (root["total_results"] as? NSNumber)?.intValue ?? 0
+        if total < items.count { total = items.count }
+        let offset: Int64?
+        if let sd = resp.serverDateMs {
+            let candidate = sd - resp.localMidMs
+            offset = abs(candidate) <= 12 * 3600 * 1000 ? candidate : nil
+        } else { offset = nil }
+        return (items, total, offset)
+    }
+
+    /// POST /pa/detail 补全剩余库存
+    static func fillStock(_ product: inout Product) async -> Bool {
+        guard product.paId > 0 else { return false }
+        let body = "{\"pa_id\":\(product.paId),\"sell_type\":\(product.sellType),\"type\":\"mobile\"}"
+        do {
+            let resp = try await DXNetwork.post(
+                url: URL(string: DXConfig.baseURL + "/pa/detail"),
+                body: body,
+                headers: DXNetwork.baseHeaders().merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
+                timeout: 8.0
+            )
+            let root = try parseRoot(resp.text)
+            let data = root["data"] as? [[String: Any]] ?? []
+            guard !data.isEmpty else { return false }
+            var match: [String: Any]? = nil
+            for row in data {
+                let tid = String((row["t_id"] as? NSNumber)?.longLongValue ?? 0)
+                if tid == product.tId { match = row; break }
+                let start = row["task_start"] as? String ?? ""
+                if match == nil && !product.startRaw.isEmpty && start.hasPrefix(product.startRaw) {
+                    match = row
+                }
+            }
+            guard let row = match ?? data.first else { return false }
+            if let remain = row["remain_count"] as? NSNumber { product.remainCount = remain.intValue }
+            if let tc = row["task_count"] as? NSNumber, tc.intValue >= 0 { product.taskCount = tc.intValue }
+            if let ir = row["is_remain"] as? NSNumber { product.isRemain = ir.intValue >= 1 }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    // MARK: - 抢购 / 订单校验
+
+    static func grabOnce(session: String, productID: String) async throws -> String {
+        let resp = try await DXNetwork.post(
+            url: DXConfig.grabURL(productID),
+            body: "",
+            headers: DXNetwork.baseHeaders(cookie: DXConfig.formatCookie(session)),
+            timeout: DXConfig.readTimeout
+        )
+        return resp.text
+    }
+
+    /// 抢购返回 success 后查询订单列表，首单有 title 才算真正抢到
+    static func checkOrder(session: String) async -> (title: String, imageURL: String)? {
+        do {
+            let resp = try await DXNetwork.post(
+                url: DXConfig.orderListURL(),
+                body: DXConfig.orderListBody,
+                headers: DXNetwork.baseHeaders(cookie: DXConfig.formatCookie(session), contentType: "application/json"),
+                timeout: 4.0
+            )
+            guard let root = dict(resp.text),
+                  let list = root["orderList"] as? [[String: Any]],
+                  let first = list.first else { return nil }
+            let title = (first["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let image = (first["sipping_url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return title.isEmpty ? nil : (title, image)
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - 解析辅助
+
+    private static func dict(_ text: String) -> [String: Any]? {
+        guard let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    private static func parseRoot(_ text: String) throws -> [String: Any] {
+        guard let root = dict(text) else { throw DXAPIError.message("数据格式异常") }
+        if let error = root["error"] as? [String: Any] {
+            let errno = (error["errno"] as? NSNumber)?.intValue ?? -1
+            if errno != 200 {
+                let msg = (error["usermsg"] as? String) ?? ""
+                throw DXAPIError.message(msg.isEmpty || msg == "success" ? "请求失败（\(errno)）" : msg)
+            }
+        }
+        return root
+    }
+
+    private static func parseProduct(_ o: [String: Any]) -> Product? {
+        let tid = String((o["t_id"] as? NSNumber)?.longLongValue ?? 0)
+        guard tid != "0", !tid.isEmpty else { return nil }
+        let raw = (o["task_start"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return Product(
+            tId: tid,
+            paId: (o["pa_id"] as? NSNumber)?.longLongValue ?? 0,
+            title: (o["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            imgUrl: (o["img"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+            price: (o["price"] as? NSNumber)?.doubleValue ?? 0,
+            currentPrice: (o["current_price"] as? NSNumber)?.doubleValue ?? 0,
+            sellType: (o["sell_type"] as? NSNumber)?.intValue ?? 2,
+            startAtMs: DXConfig.parseServerTime(raw) ?? 0,
+            startRaw: raw,
+            taskCount: (o["task_count"] as? NSNumber)?.intValue ?? -1,
+            remainCount: -1,
+            isRemain: ((o["is_remain"] as? NSNumber)?.intValue ?? 1) >= 1
+        )
+    }
+
+    private static func firstNonEmpty(in obj: [String: Any], keys: [String]) -> String {
+        for key in keys {
+            guard let value = obj[key] as? String else { continue }
+            let v = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if v.isEmpty || v.lowercased() == "null" || DXConfig.isPhoneLike(v) { continue }
+            return v
+        }
+        return ""
+    }
+
+    /// 与安卓一致的 usermsg 提取与停止关键词匹配（含 Unicode 转义反转义）
+    static func extractUsermsg(_ body: String) -> String? {
+        if let root = dict(body), let msg = root["usermsg"] as? String { return msg }
+        if let match = DXConfig.firstCapture("\"usermsg\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"", in: body) {
+            return unescape(match)
+        }
+        return nil
+    }
+
+    static func isSessionInvalid(_ body: String) -> Bool {
+        guard let root = dict(body), let error = root["error"] as? [String: Any] else { return false }
+        return (error["errno"] as? NSNumber)?.intValue == 431
+    }
+
+    static func isSuccess(_ body: String, usermsg: String?) -> Bool {
+        (usermsg == "success") || body.contains("\"usermsg\":\"success\"")
+    }
+
+    static func matchStopKeyword(_ body: String, usermsg: String?) -> String? {
+        for kw in DXConfig.stopKeywords where body.contains(kw) { return kw }
+        if let usermsg = usermsg {
+            for kw in DXConfig.stopKeywords where usermsg.contains(kw) { return kw }
+        }
+        let decoded = unescape(body)
+        for kw in DXConfig.stopKeywords where decoded.contains(kw) { return kw }
+        return nil
+    }
+
+    /// 处理 JSON 字符串中的 \uXXXX 等转义
+    private static func unescape(_ s: String) -> String {
+        guard s.contains("\\") else { return s }
+        var out = ""
+        let chars = Array(s)
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "\\" && i + 1 < chars.count {
+                let next = chars[i + 1]
+                i += 2
+                switch next {
+                case "u":
+                    if i + 4 <= chars.count,
+                       let code = UInt16(String(chars[i..<(i + 4)]), radix: 16),
+                       let scalar = UnicodeScalar(code) {
+                        out.unicodeScalars.append(scalar)
+                        i += 4
+                        continue
+                    }
+                    out.append("\\u")
+                case "n": out.append("\n")
+                case "r": out.append("\r")
+                case "t": out.append("\t")
+                default: out.append(next)
+                }
+            } else {
+                out.append(chars[i])
+                i += 1
+            }
+        }
+        return out
+    }
+}

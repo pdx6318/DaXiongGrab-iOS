@@ -1,0 +1,37 @@
+import UIKit
+import UserNotifications
+
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        UNUserNotificationCenter.current().delegate = DXNotificationDelegate()
+        return true
+    }
+
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        // 多争取一段后台执行时间；静音音频保活开启时由音频会话持续保持进程存活
+        guard backgroundTask == .invalid else { return }
+        backgroundTask = application.beginBackgroundTask(withName: "dx_keepalive") { [weak self] in
+            guard let self = self else { return }
+            application.endBackgroundTask(self.backgroundTask)
+            self.backgroundTask = .invalid
+        }
+    }
+
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        guard backgroundTask != .invalid else { return }
+        application.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    func application(_ application: UIApplication,
+                     performFetchWithCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        Task { @MainActor in
+            DXScheduler.shared.bootstrap()
+            DXStore.shared.save()
+            completionHandler(.newData)
+        }
+    }
+}
