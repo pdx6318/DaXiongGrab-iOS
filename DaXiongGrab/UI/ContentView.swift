@@ -9,9 +9,12 @@ private struct H5Target: Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
-private struct ProductTarget: Identifiable {
+private struct ProductTarget: Identifiable, Hashable {
     let id = UUID()
     let accountID: UUID?
+
+    static func == (lhs: ProductTarget, rhs: ProductTarget) -> Bool { lhs.id == rhs.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 private struct LoginTarget: Identifiable {
