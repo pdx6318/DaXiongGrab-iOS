@@ -37,14 +37,10 @@ struct ContentView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    header
-
                     statusCard
 
-                    toolbar
-
                     if store.accounts.isEmpty {
-                        Text("暂无账号，点击下方「添加账号」创建")
+                        Text("暂无账号，点击右上角「+ 添加账号」创建")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textHint)
                             .frame(maxWidth: .infinity, alignment: .center)
@@ -151,26 +147,6 @@ struct ContentView: View {
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Text("淘")
-                .font(.title.weight(.bold))
-                .foregroundStyle(.white)
-                .frame(width: 46, height: 46)
-                .background(AppTheme.brand)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            VStack(alignment: .leading, spacing: 2) {
-                Text("大熊抢购")
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                Text("多账号 · 独立商品 · 独立定时")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-            }
-            Spacer()
-        }
-    }
-
     private var statusCard: some View {
         let running = scheduler.runningAccountIDs.count
         let waiting = scheduler.waitingAccountIDs.count
@@ -196,23 +172,20 @@ struct ContentView: View {
                 Text(title)
                     .font(.headline)
                     .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                Button("+ 添加账号") {
+                    store.addAccount()
+                    store.log("系统", "已添加账号")
+                }
+                .buttonStyle(DXPrimaryButton(compact: true))
             }
             Text(subtitle)
                 .font(.caption)
                 .foregroundStyle(AppTheme.textSecondary)
         }
         .dxCard()
-    }
-
-    private var toolbar: some View {
-        HStack {
-            Spacer()
-            Button("+ 添加账号") {
-                store.addAccount()
-                store.log("系统", "已添加账号")
-            }
-            .buttonStyle(DXPrimaryButton())
-        }
     }
 
     private var logPanel: some View {

@@ -18,6 +18,8 @@ struct DXResponse {
     let setCookies: [String]
     /// 请求前后本机时间中点（毫秒），用于估算时钟偏差
     let localMidMs: Int64
+    /// 本次请求往返耗时（毫秒）
+    let rttMs: Int64
 }
 
 enum DXNetError: LocalizedError {
@@ -120,7 +122,8 @@ enum DXNetwork {
                 text: text,
                 serverDateMs: DXConfig.parseHTTPDate(http?.value(forHTTPHeaderField: "Date")),
                 setCookies: cookies,
-                localMidMs: (localBefore + localAfter) / 2
+                localMidMs: (localBefore + localAfter) / 2,
+                rttMs: max(0, localAfter - localBefore)
             )
         } catch {
             throw DXNetError.transport("\(type(of: error)): \(error.localizedDescription)")

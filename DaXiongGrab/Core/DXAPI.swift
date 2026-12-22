@@ -152,24 +152,46 @@ enum DXAPI {
 
     // MARK: - 0元购预告
 
-    /// 向 /pa/index 发一个最小请求，只取响应头 Date 校准时钟
+    /// 向 /pa/index 连续采样，只取响应头 Date 校准时钟。
+    /// Date 只有整秒精度（被向下取整），单次采样最坏会偏差近 1 秒；在 1 秒多的时间窗内高频采样取最大值，
+    /// 让采样点跨过整数秒边界，把时钟误差压到约 0.1 秒内。
     static func fetchServerOffset() async throws -> Int64 {
         let body = "{\"type\":2,\"is_family\":null,\"module_type\":1,\"page_no\":1,"
             + "\"page_size\":1,\"keywords\":\"\",\"status\":2}"
-        let resp = try await DXNetwork.post(
-            url: URL(string: DXConfig.baseURL + "/pa/index"),
-            body: body,
-            headers: DXNetwork.baseHeaders().merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
-            timeout: 3.0
-        )
-        guard let serverDate = resp.serverDateMs else {
-            throw DXAPIError.message("服务器响应缺少时间信息")
+        // 采样间隔故意错开，避免每次都落在同一秒内同一相位
+        let gapsMs: [Int64] = [70, 110, 90, 130, 80, 120, 95, 100, 140, 75, 105]
+        var best: Int64?
+        var lastError: Error =
+            DXAPIError.message("服务器响应缺少时间信息")
+        for index in 0..<(gapsMs.count + 1) {
+            do {
+                let resp = try await DXNetwork.post(
+                    url: URL(string: DXConfig.baseURL + "/pa/index"),
+                    body: body,
+                    headers: DXNetwork.baseHeaders().merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
+                    timeout: 2.5
+                )
+                if let serverDate = resp.serverDateMs {
+                    // Date 为整秒向下取整 → 真实偏差 ∈ [D - localMid, D - localMid + 999ms]
+                    let estimate = serverDate - resp.localMidMs
+                    best = max(best ?? Int64.min, estimate)
+                } else if best == nil {
+                    lastError = DXAPIError.message("服务器响应缺少时间信息")
+                }
+            } catch {
+                if best == nil { lastError = error }
+            }
+            if index < gapsMs.count {
+                try? await Task.sleep(nanoseconds: UInt64(gapsMs[index]) * 1_000_000)
+            }
         }
-        let offset = serverDate - resp.localMidMs
-        guard abs(offset) <= 12 * 3600 * 1000 else {
+        guard let value = best else { throw lastError }
+        // 采样窗约 1.1 秒，最小小数秒残差平均约 50~100ms；补偿半个采样间隔，避免系统性偏晚
+        let compensated = value + 55
+        guard abs(compensated) <= 12 * 3600 * 1000 else {
             throw DXAPIError.message("服务器时间偏差异常")
         }
-        return offset
+        return compensated
     }
 
     static func fetchUpcoming(pageNo: Int, pageSize: Int) async throws -> (items: [Product], total: Int, offsetMs: Int64?) {
@@ -238,7 +260,7 @@ enum DXAPI {
             url: DXConfig.grabURL(productID),
             body: "",
             headers: DXNetwork.baseHeaders(cookie: DXConfig.formatCookie(session)),
-            timeout: DXConfig.readTimeout
+            timeout: DXConfig.grabTimeout
         )
         return resp.text
     }

@@ -128,17 +128,29 @@ struct AccountCardView: View {
     }
 
     private var contentRows: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            // 商品ID、登陆、运行/停止、定时运行 全部排在同一行，减少卡片高度
+            HStack(spacing: 6) {
                 TextField("商品ID", text: $store[accountID: account.id, field: \.productId])
                     .keyboardType(.numberPad)
                     .textFieldStyle(.plain)
                     .dxInput(monospaced: true)
-                    .frame(width: 118)
+                    .frame(width: 112)
                     .disabled(isActive)
                 Button("登陆") { onLogin() }
-                    .buttonStyle(DXOutlineButton())
+                    .buttonStyle(DXOutlineButton(compact: true))
                     .disabled(isActive)
+                if isActive {
+                    Button("停止") { onStop() }
+                        .buttonStyle(DXSecondaryButton(compact: true))
+                } else {
+                    Button("运行") { onRun() }
+                        .buttonStyle(DXPrimaryButton(compact: true))
+                }
+                Button(accountsActive ? "定时中…" : "定时运行") {
+                    if accountsActive { onStop() } else { onSchedule() }
+                }
+                .buttonStyle(DXOutlineButton(compact: true))
                 Spacer(minLength: 0)
             }
 
@@ -161,24 +173,6 @@ struct AccountCardView: View {
                     .foregroundStyle(AppTheme.brand)
                     .buttonStyle(.plain)
             }
-
-            HStack(spacing: 8) {
-                if isActive {
-                    Button("停止") { onStop() }
-                        .buttonStyle(DXSecondaryButton())
-                        .frame(maxWidth: .infinity)
-                } else {
-                    Button("运行") { onRun() }
-                        .buttonStyle(DXPrimaryButton())
-                        .frame(maxWidth: .infinity)
-                }
-
-                Button(accountsActive ? "定时运行中..." : "定时运行") {
-                    if accountsActive { onStop() } else { onSchedule() }
-                }
-                .buttonStyle(DXOutlineButton())
-                .frame(maxWidth: .infinity)
-            }
         }
     }
 
@@ -189,36 +183,45 @@ struct AccountCardView: View {
 }
 
 struct DXPrimaryButton: ButtonStyle {
+    var compact: Bool = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.footnote.weight(.semibold))
             .foregroundStyle(.white)
-            .frame(height: 36)
-            .padding(.horizontal, 12)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(height: compact ? 34 : 36)
+            .padding(.horizontal, compact ? 10 : 12)
             .background(configuration.isPressed ? AppTheme.brandDark : AppTheme.brand)
             .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
 struct DXSecondaryButton: ButtonStyle {
+    var compact: Bool = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.footnote.weight(.semibold))
             .foregroundStyle(AppTheme.textSecondary)
-            .frame(height: 36)
-            .padding(.horizontal, 12)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(height: compact ? 34 : 36)
+            .padding(.horizontal, compact ? 10 : 12)
             .background(AppTheme.secondaryButtonBG)
             .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
 struct DXOutlineButton: ButtonStyle {
+    var compact: Bool = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.footnote.weight(.medium))
             .foregroundStyle(AppTheme.brand)
-            .frame(height: 36)
-            .padding(.horizontal, 12)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(height: compact ? 34 : 36)
+            .padding(.horizontal, compact ? 10 : 12)
             .background(configuration.isPressed ? AppTheme.brandSoft : AppTheme.card)
             .overlay {
                 RoundedRectangle(cornerRadius: 10)

@@ -260,17 +260,44 @@ final class DXScheduler {
         account.targetServerAt = 0
         DXStore.shared.updateAccount(account)
         runningAccountIDs.insert(job.accountID)
-        DXStore.shared.log(name, "\(DXClock.shared.stamp()) 定时 \(DXConfig.formatClock(target)) 已到（提前 3 秒）开始抢购")
+        let lag = now - target
+        DXStore.shared.log(name, "\(DXClock.shared.stamp()) 定时 \(DXConfig.formatClock(target)) 已到（提前 3 秒）开始抢购 · 启动偏差 \(lag >= 0 ? "+" : "")\(lag) 毫秒")
         syncKeepAlive()
         launchEngine(accountID: job.accountID, session: session, name: name, productID: job.productID)
     }
 
-    /// 单调时钟等待（Task.sleep 不受墙钟跳变影响）
+    /// 准点等待：先用可取消的 Task.sleep 粗睡到目标前 1.5 秒，再把剩余时间映射到单调时钟，
+    /// 在独立高优先级线程内微睡 + 自旋，把启动误差压到约 1 毫秒（对齐安卓 waitUntil 的做法）。
     private func sleepUntilServerMs(_ target: Int64) async {
         let remaining = target - DXClock.shared.nowServerMs()
         guard remaining > 0 else { return }
-        let nanos = UInt64(min(remaining, 24 * 3600 * 1000)) * 1_000_000
-        try? await Task.sleep(nanoseconds: nanos)
+        if remaining > 1500 {
+            let coarseNs = UInt64(remaining - 1350) * 1_000_000
+            try? await Task.sleep(nanoseconds: coarseNs)
+        }
+        guard !Task.isCancelled else { return }
+        let left = target - DXClock.shared.nowServerMs()
+        guard left > 0 else { return }
+        // 换算一次单调时钟截止点，之后完全不受系统墙钟调整影响
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(left) * 1_000_000
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                while true {
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    if now >= deadline { break }
+                    let gap = deadline - now
+                    if gap > 20_000_000 {
+                        usleep(2000)
+                    } else if gap > 4_000_000 {
+                        usleep(300)
+                    } else if gap > 400_000 {
+                        usleep(40)
+                    }
+                    // 最后 0.4 毫秒纯自旋
+                }
+                continuation.resume()
+            }
+        }
     }
 
     // MARK: - 抢购执行与结果

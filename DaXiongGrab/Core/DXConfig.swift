@@ -30,6 +30,8 @@ enum DXConfig {
     static let lateGraceMs: Int64 = 1000
     static let connectTimeout: TimeInterval = 3.0
     static let readTimeout: TimeInterval = 3.0
+    /// 抢购请求读超时：服务器在开抢瞬间会先压住请求再放行，3 秒会在开抢点把请求掐断，需放宽到 6 秒
+    static let grabTimeout: TimeInterval = 6.0
     static let defaultProductID = "7628270"
 
     static let stopKeywords = [
