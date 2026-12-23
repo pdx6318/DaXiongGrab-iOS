@@ -155,9 +155,10 @@ private struct SLH5WebView: UIViewRepresentable {
 
             let cookieStore = WKWebsiteDataStore.default().httpCookieStore
             let host = "6.16huixuan.com"
-            cookieStore.getAllCookies { cookies in
+            cookieStore.getAllCookies { [weak self] cookies in
+                guard let self = self else { return }
                 let olds = cookies.filter { $0.name == SLConfig.cookieName }
-                cookieStore.delete(olds) {
+                let setNew: () -> Void = {
                     let props: [HTTPCookiePropertyKey: Any] = [
                         .domain: host,
                         .path: "/",
@@ -183,6 +184,17 @@ private struct SLH5WebView: UIViewRepresentable {
                         finish()
                     }
                 }
+                self.clearCookies(olds, store: cookieStore, index: 0, done: setNew)
+            }
+        }
+
+        private func clearCookies(_ list: [HTTPCookie], store: WKHTTPCookieStore, index: Int, done: @escaping () -> Void) {
+            guard index < list.count else {
+                done()
+                return
+            }
+            store.delete(list[index]) { [weak self] in
+                self?.clearCookies(list, store: store, index: index + 1, done: done)
             }
         }
 

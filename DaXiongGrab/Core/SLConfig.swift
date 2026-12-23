@@ -248,7 +248,8 @@ enum SLConfig {
         }
         if let regex = try? NSRegularExpression(pattern: "(\\d{1,2}|[零〇一二两三四五六七八九十]{1,3})点") {
             for m in regex.matches(in: t, range: NSRange(location: 0, length: ns.length)) {
-                if let h = parseHourWord(ns.substring(with: m.range(at: 1))) { return h }
+                let h = parseHourWord(ns.substring(with: m.range(at: 1)))
+                if h >= 0 { return h }
             }
         }
         return -1
