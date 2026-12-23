@@ -26,6 +26,7 @@ private struct LoginTarget: Identifiable {
 
 struct ContentView: View {
     @Bindable private var store = DXStore.shared
+    @AppStorage("dx_accounts_collapsed") private var accountsCollapsed = false
     @State private var h5Target: H5Target?
     @State private var productTarget: ProductTarget?
     @State private var loginTarget: LoginTarget?
@@ -42,46 +43,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     statusCard
-
-                    if store.accounts.isEmpty {
-                        Text("暂无账号，点击「+ 添加账号」创建")
-                            .font(.subheadline)
-                            .foregroundStyle(AppTheme.textHint)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 30)
-                            .dxCard()
-                    } else {
-                        ForEach(store.accounts) { account in
-                            AccountCardView(
-                                account: account,
-                                displayName: store.displayName(account),
-                                onLogin: { loginTarget = LoginTarget(account: account) },
-                                onRun: { scheduler.runNow(accountID: account.id) },
-                                onStop: { scheduler.stop(accountID: account.id) },
-                                onSchedule: {
-                                    // 定时前先用该账号 Cookie 校验它能不能看到已选商品（站点按账号过滤商品）
-                                    guard checkingScheduleFor == nil else { return }
-                                    checkingScheduleFor = account.id
-                                    Task { @MainActor in
-                                        let result = await scheduler.scheduleSelectedChecked(accountID: account.id)
-                                        checkingScheduleFor = nil
-                                        switch result {
-                                        case .needPick:
-                                            productTarget = ProductTarget(accountID: account.id)
-                                        case .blocked(let msg):
-                                            showToast(msg)
-                                        case .scheduled, .ignored:
-                                            break
-                                        }
-                                    }
-                                },
-                                onOpenProducts: { productTarget = ProductTarget(accountID: account.id) },
-                                onOpenH5: { kind in h5Target = H5Target(account: account, kind: kind) },
-                                onDelete: { store.deleteAccount(account.id) }
-                            )
-                        }
-                    }
-
+                    accountsSection
                     logPanel
 
                     Button {
@@ -241,6 +203,116 @@ struct ContentView: View {
             .buttonStyle(DXPrimaryButton(compact: true))
         }
         .dxCard()
+    }
+
+    private var accountsSummary: (scheduled: Int, idle: Int, nextAt: Int64?) {
+        let now = store.nowServerMs
+        var scheduled = 0
+        for acc in store.accounts {
+            if store.grabLimit(accountID: acc.id) != nil { continue }
+            if scheduler.runningAccountIDs.contains(acc.id) || scheduler.waitingAccountIDs.contains(acc.id) {
+                scheduled += 1
+                continue
+            }
+            if acc.state == .scheduled || acc.state == .waiting || acc.state == .running {
+                scheduled += 1
+                continue
+            }
+            if let job = store.job(for: acc.id), job.targetServerAt > now {
+                scheduled += 1
+            }
+        }
+        let next = store.jobs.map { $0.targetServerAt }.filter { $0 > now }.min()
+        return (scheduled, max(0, store.accounts.count - scheduled), next)
+    }
+
+    private var accountsSection: some View {
+        let s = accountsSummary
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { accountsCollapsed.toggle() }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppTheme.textHint)
+                        Text("账号（\(store.accounts.count)）")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer(minLength: 4)
+                        Text("定时中 \(s.scheduled)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(s.scheduled > 0 ? AppTheme.state("info") : AppTheme.textSecondary)
+                        Text("·")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textHint)
+                        Text("空闲 \(s.idle)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textHint)
+                        if let next = s.nextAt {
+                            Text("最近定时 \(DXConfig.formatClock(next))")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.state("info"))
+                        } else {
+                            Text("暂无定时任务")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textHint)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .dxCard()
+
+            if !accountsCollapsed {
+                if store.accounts.isEmpty {
+                    Text("暂无账号，点击「+ 添加账号」创建")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.textHint)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 30)
+                        .dxCard()
+                } else {
+                    ForEach(store.accounts) { account in
+                        AccountCardView(
+                            account: account,
+                            displayName: store.displayName(account),
+                            onLogin: { loginTarget = LoginTarget(account: account) },
+                            onRun: { scheduler.runNow(accountID: account.id) },
+                            onStop: { scheduler.stop(accountID: account.id) },
+                            onSchedule: {
+                                // 定时前先用该账号 Cookie 校验它能不能看到已选商品（站点按账号过滤商品）
+                                guard checkingScheduleFor == nil else { return }
+                                checkingScheduleFor = account.id
+                                Task { @MainActor in
+                                    let result = await scheduler.scheduleSelectedChecked(accountID: account.id)
+                                    checkingScheduleFor = nil
+                                    switch result {
+                                    case .needPick:
+                                        productTarget = ProductTarget(accountID: account.id)
+                                    case .blocked(let msg):
+                                        showToast(msg)
+                                    case .scheduled, .ignored:
+                                        break
+                                    }
+                                }
+                            },
+                            onOpenProducts: { productTarget = ProductTarget(accountID: account.id) },
+                            onOpenH5: { kind in h5Target = H5Target(account: account, kind: kind) },
+                            onDelete: { store.deleteAccount(account.id) }
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private var logPanel: some View {

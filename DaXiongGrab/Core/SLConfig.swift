@@ -19,6 +19,7 @@ enum SLConfig {
     static let pathUserInfo = "/api/UserInfo/userInfo"
     static let pathOrderIndex = "/api/Order/index"
     static let pathLowPrice = "/api/Activity/lowPrice"
+    static let pathWxIndex = "/api/Index/wxIndex"
     static let pathActivityView = "/api/Activity/activityView"
     static let pathRobOrder = "/api/RobOrder/robOrder"
     static let pathH5UserInfo = "/api/UserInfo/index"
@@ -33,6 +34,7 @@ enum SLConfig {
     static let defaultGrabOffsetSec = 17
     static let trialPageSize = 10
     static let zeroPageSize = 100
+    static let seckillPageSize = 50
 
     // MARK: - 调度常量（对齐 GrabScheduler / GrabManager / JobRunner / OrderCheckScheduler）
     static let preWakeMs: Int64 = 13000
@@ -112,6 +114,11 @@ enum SLConfig {
         return "{\"categoryId\":[],\"onlineTime\":\"\",\"onTrial\":0,\"price\":\"\",\"platform\":\"\",\"state\":\(stateJSON),"
             + "\"orderType\":[],\"enterType\":[],\"minPrice\":\"\",\"maxPrice\":\"\",\"id\":\(userId),"
             + "\"pageIndex\":\(pageIndex),\"pageSize\":\(pageSize),\"id_exclude\":\"\",\"keyword\":\"\"}"
+    }
+
+    /// 首页聚合列表（/api/Index/wxIndex）：activityType 1=抢购秒杀 2=0元 4=试用；state 0=全部
+    static func buildWxIndexBody(state: Int, activityType: Int, pageIndex: Int, pageSize: Int) -> String {
+        "{\"state\":\(state),\"activityType\":\(activityType),\"pageIndex\":\(pageIndex),\"pageSize\":\(pageSize)}"
     }
 
     static func buildActivityViewBody(userId: Int64, activityId: Int64) -> String {

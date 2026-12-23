@@ -300,10 +300,22 @@ struct SLZeroListView: View {
 
 struct SLZeroRow: View {
     let product: SLZeroProduct
+    var isSeckill: Bool = false
     let onTap: () -> Void
 
     @Bindable private var store = SLStore.shared
     @Bindable private var scheduler = SLScheduler.shared
+
+    private var displayPrice: String {
+        isSeckill ? product.seckillPriceText : product.priceText
+    }
+
+    private var originalPriceText: String? {
+        guard isSeckill else { return nil }
+        let u = product.uPrice.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !u.isEmpty, let uv = Double(u), let dv = Double(product.seckillPriceText), uv > dv else { return nil }
+        return u
+    }
 
     var body: some View {
         let now = store.nowServerMs
@@ -321,19 +333,43 @@ struct SLZeroRow: View {
                         .foregroundStyle(AppTheme.textPrimary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    HStack(spacing: 6) {
-                        if !product.platform.isEmpty {
-                            Text(product.platform)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(AppTheme.textSecondary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(AppTheme.secondaryButtonBG)
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                    if !product.platform.isEmpty || (isSeckill && product.subsidyText != nil) {
+                        HStack(spacing: 6) {
+                            if !product.platform.isEmpty {
+                                Text(product.platform)
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(AppTheme.textSecondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(AppTheme.secondaryButtonBG)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                            }
+                            if isSeckill, let sub = product.subsidyText {
+                                Text("补贴 ¥\(sub)")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(AppTheme.brand)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(AppTheme.brandSoft)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                            }
                         }
-                        Text("¥\(product.priceText)")
+                    }
+                    HStack(spacing: 4) {
+                        Text("¥\(displayPrice)")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(AppTheme.brand)
+                        if isSeckill {
+                            Text("补贴价")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.brand)
+                        }
+                        if let orig = originalPriceText {
+                            Text("¥\(orig)")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textHint)
+                                .strikethrough()
+                        }
                     }
                     Text(st.text)
                         .font(.caption.weight(.medium))
@@ -390,7 +426,7 @@ struct SLZeroRow: View {
                     RoundedRectangle(cornerRadius: 8).stroke(AppTheme.brand, lineWidth: 1)
                 }
         } else if product.state == 5 && product.stock > 0 {
-            Text("立即抢购")
+            Text(isSeckill ? "去抢购" : "立即抢购")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 7)
@@ -422,6 +458,7 @@ struct SLZeroRow: View {
 
 struct SLZeroDetailSheet: View {
     let product: SLZeroProduct
+    var isSeckill: Bool = false
     @Environment(\.dismiss) private var dismiss
     @Bindable private var store = SLStore.shared
     @Bindable private var scheduler = SLScheduler.shared
@@ -456,6 +493,7 @@ struct SLZeroDetailSheet: View {
     }
 
     private var priceText: String {
+        if isSeckill { return product.seckillPriceText }
         if let d = detail, !d.rPayment.trimmingCharacters(in: .whitespaces).isEmpty { return d.rPayment }
         return product.priceText
     }
@@ -485,7 +523,7 @@ struct SLZeroDetailSheet: View {
                 .padding()
             }
             .background(AppTheme.bg)
-            .navigationTitle("0元抢购详情")
+            .navigationTitle(isSeckill ? "抢购秒杀详情" : "0元抢购详情")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -514,7 +552,7 @@ struct SLZeroDetailSheet: View {
                 Button("立即抢购") { startGrabNow() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将使用已选的 \(selectedAccounts.count) 个账号立即向站点发起 0 元抢购请求，是否继续？")
+                Text("将使用已选的 \(selectedAccounts.count) 个账号立即向站点发起\(isSeckill ? "秒杀" : " 0 元抢购")请求，是否继续？")
             }
         }
     }
@@ -544,6 +582,11 @@ struct SLZeroDetailSheet: View {
                     Text("¥\(priceText)")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(AppTheme.brand)
+                    if isSeckill {
+                        Text("补贴价")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(AppTheme.brand)
+                    }
                 }
                 Text("商品ID \(product.id)")
                     .font(.caption2)
@@ -566,6 +609,9 @@ struct SLZeroDetailSheet: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
             } else if let d = detail, d.ok {
+                if isSeckill, let sub = product.subsidyText {
+                    infoRow("补贴金额", "¥\(sub)", color: "warn")
+                }
                 infoRow("当前状态", stateLabel(d), color: stateColor(d.state))
                 infoRow("实时库存", "\(d.stock) 件")
                 infoRow("每轮放库存", "\(d.countStock) 件")

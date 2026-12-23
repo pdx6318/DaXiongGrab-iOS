@@ -3,6 +3,7 @@ import SwiftUI
 /// 石榴模块路由
 enum SLRoute: Hashable {
     case zeroList
+    case seckill
     case trialList
     case search
     case pending(accountID: UUID?, kind: String, orderId: String)
@@ -49,6 +50,7 @@ struct SLImageView: View {
 struct SLHomeView: View {
     @Bindable private var store = SLStore.shared
     @Bindable private var scheduler = SLScheduler.shared
+    @AppStorage("sl_accounts_collapsed") private var accountsCollapsed = false
     @State private var path: [SLRoute] = []
     @State private var showAddSheet = false
     @State private var editingAccount: SLAccount?
@@ -66,22 +68,8 @@ struct SLHomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     statusCard
-
-                    if store.accounts.isEmpty {
-                        emptyAccountsCard
-                    } else {
-                        ForEach(store.accounts) { acc in
-                            SLAccountRow(
-                                account: acc,
-                                displayName: store.displayName(acc),
-                                onEdit: { editingAccount = store.account(acc.id) },
-                                onMine: { path.append(.pending(accountID: acc.id, kind: "mine", orderId: "")) },
-                                onOrders: { path.append(.pending(accountID: acc.id, kind: "order", orderId: "")) },
-                                onOpenZero: { path.append(.zeroList) },
-                                onDelete: { store.deleteAccount(acc.id) }
-                            )
-                        }
-                    }
+                    seckillEntry
+                    accountsSection
 
                     if !store.grabTasks.isEmpty { grabSection }
                     if !store.trialJobs.isEmpty { trialSection }
@@ -96,7 +84,7 @@ struct SLHomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("试用") { path.append(.trialList) }
+                    Button("试用专区") { path.append(.trialList) }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppTheme.brand)
                 }
@@ -119,6 +107,8 @@ struct SLHomeView: View {
                 switch route {
                 case .zeroList:
                     SLZeroListView()
+                case .seckill:
+                    SLSeckillListView()
                 case .trialList:
                     SLTrialListView()
                 case .search:
@@ -226,6 +216,125 @@ struct SLHomeView: View {
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.vertical, 30)
             .dxCard()
+    }
+
+    // MARK: - 抢购秒杀入口
+
+    private var seckillEntry: some View {
+        Button {
+            path.append(.seckill)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "bolt.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AppTheme.brand)
+                    .frame(width: 34, height: 34)
+                    .background(AppTheme.brandSoft)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("抢购秒杀")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text("补贴价商品 · 全部 / 进行中 / 即将上线 / 还有机会")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.textHint)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .dxCard()
+    }
+
+    // MARK: - 账号列表（可整体折叠，折叠后显示汇总）
+
+    private var accountsSummary: (scheduled: Int, idle: Int, nextAt: Int64?) {
+        let now = store.nowServerMs
+        var ids = Set<UUID>()
+        var next: Int64?
+        for t in store.grabTasks where t.targetAt > now {
+            for id in t.accountIDs { ids.insert(id) }
+            if next == nil || t.targetAt < next! { next = t.targetAt }
+        }
+        for j in store.trialJobs where j.targetAt > now {
+            for id in j.accountIDs { ids.insert(id) }
+            if next == nil || j.targetAt < next! { next = j.targetAt }
+        }
+        let valid = Set(store.accounts.map { $0.id })
+        let scheduled = ids.intersection(valid).count
+        return (scheduled, max(0, store.accounts.count - scheduled), next)
+    }
+
+    private var accountsSection: some View {
+        let s = accountsSummary
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { accountsCollapsed.toggle() }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppTheme.textHint)
+                        Text("账号（\(store.accounts.count)）")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer(minLength: 4)
+                        Text("定时中 \(s.scheduled)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(s.scheduled > 0 ? AppTheme.state("info") : AppTheme.textSecondary)
+                        Text("·")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textHint)
+                        Text("空闲 \(s.idle)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textHint)
+                        if let next = s.nextAt {
+                            Text("最近定时 \(SLConfig.clock(next))")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.state("info"))
+                        } else {
+                            Text("暂无定时任务")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textHint)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .dxCard()
+
+            if !accountsCollapsed {
+                if store.accounts.isEmpty {
+                    emptyAccountsCard
+                } else {
+                    ForEach(store.accounts) { acc in
+                        SLAccountRow(
+                            account: acc,
+                            displayName: store.displayName(acc),
+                            onEdit: { editingAccount = store.account(acc.id) },
+                            onMine: { path.append(.pending(accountID: acc.id, kind: "mine", orderId: "")) },
+                            onOrders: { path.append(.pending(accountID: acc.id, kind: "order", orderId: "")) },
+                            onOpenZero: { path.append(.zeroList) },
+                            onDelete: { store.deleteAccount(acc.id) }
+                        )
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - 0元抢购预约列表

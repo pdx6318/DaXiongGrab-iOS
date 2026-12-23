@@ -374,6 +374,40 @@ enum SLAPI {
         return (items, total)
     }
 
+    /// 抢购秒杀列表（/api/Index/wxIndex，activityType=1）：state 0=全部 4=即将上线 5=进行中 6=还有机会
+    /// 接口不返回总数，按返回条数是否达到 pageSize 判断是否还有下一页
+    static func fetchSeckillList(state: Int, pageIndex: Int, pageSize: Int) async throws -> [SLZeroProduct] {
+        let raw = try await rawPost(path: SLConfig.pathWxIndex,
+                                    body: SLConfig.buildWxIndexBody(state: state, activityType: 1, pageIndex: pageIndex, pageSize: pageSize),
+                                    session: nil, timeout: readTimeout)
+        guard (200..<300).contains(raw.status) else { throw SLAPIError.message("HTTP \(raw.status)") }
+        guard let root = parseObject(raw.text) else { throw SLAPIError.message("响应解析失败") }
+        let code = intVal(root["code"])
+        if code != 1 {
+            let msg = strVal(root["msg"])
+            throw SLAPIError.message(msg.isEmpty ? "code=\(code)" : msg)
+        }
+        var items: [SLZeroProduct] = []
+        let data = root["data"] as? [String: Any] ?? [:]
+        let arr = data["activity"] as? [[String: Any]] ?? []
+        for o in arr {
+            var p = SLZeroProduct()
+            p.id = int64Val(o["id"])
+            p.type = intVal(o["type"])
+            p.state = intVal(o["state"])
+            p.stock = intVal(o["stock"])
+            p.title = strVal(o["title"])
+            p.img = strVal(o["img"])
+            p.platform = strVal(o["platform"])
+            p.uPrice = strVal(o["u_price"])
+            p.rPayment = strVal(o["r_payment"])
+            p.dPrice = strVal(o["d_price"])
+            p.gold = strVal(o["gold"])
+            if p.id > 0 { items.append(p) }
+        }
+        return items
+    }
+
     /// 商品详情（/api/Activity/activityView），含 serverDateMs 与 count_down
     static func fetchActivityDetail(session: String?, userId: Int64, activityId: Int64) async -> SLActivityDetail {
         var res = SLActivityDetail()

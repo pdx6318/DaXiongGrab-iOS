@@ -41,6 +41,7 @@
 		B10000000000000000000033 /* SLTrialListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000033 /* SLTrialListView.swift */; };
 		B10000000000000000000034 /* SLSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* SLSearchView.swift */; };
 		B10000000000000000000035 /* SLPendingWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000035 /* SLPendingWebView.swift */; };
+		B10000000000000000000036 /* SLSeckillListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* SLSeckillListView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -80,6 +81,7 @@
 		A10000000000000000000033 /* SLTrialListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLTrialListView.swift; sourceTree = "<group>"; };
 		A10000000000000000000034 /* SLSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLSearchView.swift; sourceTree = "<group>"; };
 		A10000000000000000000035 /* SLPendingWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLPendingWebView.swift; sourceTree = "<group>"; };
+		A10000000000000000000036 /* SLSeckillListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLSeckillListView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -155,6 +157,7 @@
 				A10000000000000000000033 /* SLTrialListView.swift */,
 				A10000000000000000000034 /* SLSearchView.swift */,
 				A10000000000000000000035 /* SLPendingWebView.swift */,
+				A10000000000000000000036 /* SLSeckillListView.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -277,6 +280,7 @@
 				B10000000000000000000033 /* SLTrialListView.swift in Sources */,
 				B10000000000000000000034 /* SLSearchView.swift in Sources */,
 				B10000000000000000000035 /* SLPendingWebView.swift in Sources */,
+				B10000000000000000000036 /* SLSeckillListView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -54,6 +54,23 @@ struct SLZeroProduct: Codable, Identifiable, Equatable {
         return u.isEmpty ? "0.00" : u
     }
     var imageURL: URL? { SLConfig.imageURL(img) }
+
+    /// 抢购秒杀（/api/Index/wxIndex）：d_price 是补贴价，r_payment 是补贴金额
+    var seckillPriceText: String {
+        let d = dPrice.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !d.isEmpty && d != "0" && d != "0.00" { return d }
+        return priceText
+    }
+
+    /// 补贴金额文案（去掉多余的 0，如 52.20 → 52.2）；无补贴返回 nil
+    var subsidyText: String? {
+        let r = rPayment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !r.isEmpty, let v = Double(r), v > 0 else { return nil }
+        var s = String(format: "%.2f", v)
+        while s.hasSuffix("0") { s.removeLast() }
+        if s.hasSuffix(".") { s.removeLast() }
+        return s
+    }
 }
 
 /// 试用活动商品（/api/Activity/activityTrial）
