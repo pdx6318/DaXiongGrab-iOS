@@ -29,6 +29,18 @@
 		B10000000000000000000015 /* DXAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* DXAlerts.swift */; };
 		B10000000000000000000016 /* KeywordAlertView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* KeywordAlertView.swift */; };
 		B10000000000000000000017 /* dx_notify_icon.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* dx_notify_icon.png */; };
+		B10000000000000000000018 /* SLConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* SLConfig.swift */; };
+		B10000000000000000000019 /* SLModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* SLModels.swift */; };
+		B1000000000000000000001A /* SLStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001A /* SLStore.swift */; };
+		B1000000000000000000001B /* SLAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001B /* SLAPI.swift */; };
+		B1000000000000000000001C /* SLNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001C /* SLNotifications.swift */; };
+		B1000000000000000000001D /* SLScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001D /* SLScheduler.swift */; };
+		B10000000000000000000030 /* SLHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* SLHomeView.swift */; };
+		B10000000000000000000031 /* SLAccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000031 /* SLAccountSheet.swift */; };
+		B10000000000000000000032 /* SLZeroListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000032 /* SLZeroListView.swift */; };
+		B10000000000000000000033 /* SLTrialListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000033 /* SLTrialListView.swift */; };
+		B10000000000000000000034 /* SLSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* SLSearchView.swift */; };
+		B10000000000000000000035 /* SLPendingWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000035 /* SLPendingWebView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -56,6 +68,18 @@
 		A10000000000000000000016 /* KeywordAlertView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordAlertView.swift; sourceTree = "<group>"; };
 		A10000000000000000000017 /* dx_notify_icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = dx_notify_icon.png; sourceTree = "<group>"; };
 		A10000000000000000000020 /* DaXiongGrab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DaXiongGrab.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000018 /* SLConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLConfig.swift; sourceTree = "<group>"; };
+		A10000000000000000000019 /* SLModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLModels.swift; sourceTree = "<group>"; };
+		A1000000000000000000001A /* SLStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLStore.swift; sourceTree = "<group>"; };
+		A1000000000000000000001B /* SLAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLAPI.swift; sourceTree = "<group>"; };
+		A1000000000000000000001C /* SLNotifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLNotifications.swift; sourceTree = "<group>"; };
+		A1000000000000000000001D /* SLScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLScheduler.swift; sourceTree = "<group>"; };
+		A10000000000000000000030 /* SLHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLHomeView.swift; sourceTree = "<group>"; };
+		A10000000000000000000031 /* SLAccountSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLAccountSheet.swift; sourceTree = "<group>"; };
+		A10000000000000000000032 /* SLZeroListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLZeroListView.swift; sourceTree = "<group>"; };
+		A10000000000000000000033 /* SLTrialListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLTrialListView.swift; sourceTree = "<group>"; };
+		A10000000000000000000034 /* SLSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLSearchView.swift; sourceTree = "<group>"; };
+		A10000000000000000000035 /* SLPendingWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLPendingWebView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -105,6 +129,12 @@
 				A1000000000000000000000B /* DXNotifications.swift */,
 				A1000000000000000000000C /* DXScheduler.swift */,
 				A10000000000000000000015 /* DXAlerts.swift */,
+				A10000000000000000000018 /* SLConfig.swift */,
+				A10000000000000000000019 /* SLModels.swift */,
+				A1000000000000000000001A /* SLStore.swift */,
+				A1000000000000000000001B /* SLAPI.swift */,
+				A1000000000000000000001C /* SLNotifications.swift */,
+				A1000000000000000000001D /* SLScheduler.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -119,6 +149,12 @@
 				A10000000000000000000010 /* H5CenterView.swift */,
 				A10000000000000000000011 /* ProductListView.swift */,
 				A10000000000000000000016 /* KeywordAlertView.swift */,
+				A10000000000000000000030 /* SLHomeView.swift */,
+				A10000000000000000000031 /* SLAccountSheet.swift */,
+				A10000000000000000000032 /* SLZeroListView.swift */,
+				A10000000000000000000033 /* SLTrialListView.swift */,
+				A10000000000000000000034 /* SLSearchView.swift */,
+				A10000000000000000000035 /* SLPendingWebView.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -229,6 +265,18 @@
 				B10000000000000000000011 /* ProductListView.swift in Sources */,
 				B10000000000000000000015 /* DXAlerts.swift in Sources */,
 				B10000000000000000000016 /* KeywordAlertView.swift in Sources */,
+				B10000000000000000000018 /* SLConfig.swift in Sources */,
+				B10000000000000000000019 /* SLModels.swift in Sources */,
+				B1000000000000000000001A /* SLStore.swift in Sources */,
+				B1000000000000000000001B /* SLAPI.swift in Sources */,
+				B1000000000000000000001C /* SLNotifications.swift in Sources */,
+				B1000000000000000000001D /* SLScheduler.swift in Sources */,
+				B10000000000000000000030 /* SLHomeView.swift in Sources */,
+				B10000000000000000000031 /* SLAccountSheet.swift in Sources */,
+				B10000000000000000000032 /* SLZeroListView.swift in Sources */,
+				B10000000000000000000033 /* SLTrialListView.swift in Sources */,
+				B10000000000000000000034 /* SLSearchView.swift in Sources */,
+				B10000000000000000000035 /* SLPendingWebView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

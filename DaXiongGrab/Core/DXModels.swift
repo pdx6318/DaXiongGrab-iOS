@@ -176,7 +176,10 @@ struct DXAlertMatch: Codable, Equatable, Identifiable {
     var title: String
     var startAtMs: Int64
     var keyword: String
+    /// 来源模块：nil / "dx" = 大熊抢购；"sl" = 石榴抢购（旧数据没有该字段，保持可选以兼容解码）
+    var module: String? = nil
     var id: String { tId }
+    var isShiLiu: Bool { module == "sl" }
 }
 
 enum GrabResult: Equatable {

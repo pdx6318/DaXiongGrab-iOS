@@ -1,0 +1,241 @@
+import Foundation
+import SwiftUI
+
+private struct SLSnapshot: Codable {
+    var accounts: [SLAccount]?
+    var grabTasks: [SLGrabTask]?
+    var trialJobs: [SLTrialJob]?
+    var logs: [SLLogLine]?
+    var grabOffsetSec: Int?
+    var notifiedOrderKeys: [String]?
+    var nextMap: [String: [Int64]]?
+    var lastOrderCheckAt: Int64?
+}
+
+/// 石榴模块独立状态：账号、0元预约、试用定时、日志、偏移秒数等持久化到 Documents/sl_state.json，
+/// 与大熊模块（dx_state.json）完全分开。
+@MainActor
+@Observable
+final class SLStore {
+    static let shared = SLStore()
+
+    var accounts: [SLAccount] = []
+    var grabTasks: [SLGrabTask] = []
+    var trialJobs: [SLTrialJob] = []
+    var logs: [SLLogLine] = []
+    var grabOffsetSec: Int = SLConfig.defaultGrabOffsetSec
+    var notifiedOrderKeys: [String] = []
+    /// 下一波放库存时刻缓存：activityId → [nextAt(服务器时钟域), savedAt(本机毫秒)]
+    var nextMap: [Int64: [Int64]] = [:]
+    var lastOrderCheckAt: Int64 = 0
+    /// 每秒刷新，驱动倒计时
+    var nowServerMs: Int64 = DXClock.shared.nowServerMs()
+
+    private let fileURL: URL
+    private var lastLogSave: Date = .distantPast
+    private var tickTask: Task<Void, Never>?
+
+    init() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        fileURL = docs.appendingPathComponent("sl_state.json")
+        load()
+        startTicker()
+    }
+
+    private func startTicker() {
+        tickTask?.cancel()
+        tickTask = Task { @MainActor in
+            while !Task.isCancelled {
+                nowServerMs = DXClock.shared.nowServerMs()
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+    }
+
+    func load() {
+        guard let data = try? Data(contentsOf: fileURL),
+              let snap = try? JSONDecoder().decode(SLSnapshot.self, from: data) else { return }
+        accounts = snap.accounts ?? []
+        grabTasks = snap.grabTasks ?? []
+        trialJobs = snap.trialJobs ?? []
+        logs = snap.logs ?? []
+        grabOffsetSec = max(0, min(60, snap.grabOffsetSec ?? SLConfig.defaultGrabOffsetSec))
+        notifiedOrderKeys = snap.notifiedOrderKeys ?? []
+        lastOrderCheckAt = snap.lastOrderCheckAt ?? 0
+        var map: [Int64: [Int64]] = [:]
+        for (k, v) in snap.nextMap ?? [:] {
+            if let id = Int64(k), v.count >= 1 { map[id] = v }
+        }
+        nextMap = map
+        // 清理旧的手机号伪装备注
+        var changed = false
+        for i in accounts.indices where DXConfig.isPhoneLike(accounts[i].remark) {
+            accounts[i].remark = ""
+            changed = true
+        }
+        if changed { save() }
+    }
+
+    func save() {
+        var map: [String: [Int64]] = [:]
+        for (k, v) in nextMap { map[String(k)] = v }
+        let snap = SLSnapshot(accounts: accounts, grabTasks: grabTasks, trialJobs: trialJobs, logs: logs,
+                              grabOffsetSec: grabOffsetSec, notifiedOrderKeys: notifiedOrderKeys,
+                              nextMap: map, lastOrderCheckAt: lastOrderCheckAt)
+        guard let data = try? JSONEncoder().encode(snap) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+    }
+
+    func log(_ account: String, _ text: String) {
+        let line = SLLogLine(account: account, text: text, stamp: DXClock.shared.stamp())
+        logs.append(line)
+        if logs.count > 600 { logs.removeFirst(logs.count - 600) }
+        let now = Date()
+        if now.timeIntervalSince(lastLogSave) >= 0.5 {
+            lastLogSave = now
+            save()
+        }
+    }
+
+    func clearLogs() {
+        logs.removeAll()
+        save()
+    }
+
+    // MARK: - 账号
+
+    func account(_ id: UUID) -> SLAccount? {
+        accounts.first { $0.id == id }
+    }
+
+    func indexOf(_ id: UUID) -> Int? {
+        accounts.firstIndex { $0.id == id }
+    }
+
+    func displayName(_ account: SLAccount) -> String {
+        if !account.remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return account.remark }
+        if !account.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return account.nickname }
+        if let idx = indexOf(account.id) { return "账号\(idx + 1)" }
+        return "账号"
+    }
+
+    func displayName(id: UUID) -> String {
+        if let acc = account(id) { return displayName(acc) }
+        return "账号"
+    }
+
+    func addAccount(_ account: SLAccount) {
+        accounts.append(account)
+        save()
+        DXScheduler.shared.syncKeepAlive()
+    }
+
+    func updateAccount(_ account: SLAccount) {
+        guard let idx = accounts.firstIndex(where: { $0.id == account.id }) else { return }
+        accounts[idx] = account
+        save()
+    }
+
+    func applyRelogin(accountID: UUID, session: String, userId: Int64, username: String) {
+        guard let idx = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        accounts[idx].session = session
+        if userId > 0 { accounts[idx].serverId = userId }
+        if accounts[idx].nickname.isEmpty && !username.isEmpty { accounts[idx].nickname = username }
+        save()
+    }
+
+    func deleteAccount(_ id: UUID) {
+        accounts.removeAll { $0.id == id }
+        for i in grabTasks.indices { grabTasks[i].accountIDs.removeAll { $0 == id } }
+        let emptiedGrab = grabTasks.filter { $0.accountIDs.isEmpty }.map { $0.activityId }
+        grabTasks.removeAll { $0.accountIDs.isEmpty }
+        for i in trialJobs.indices { trialJobs[i].accountIDs.removeAll { $0 == id } }
+        trialJobs.removeAll { $0.accountIDs.isEmpty }
+        save()
+        SLScheduler.shared.cancelGrabSilently(emptiedGrab)
+        DXScheduler.shared.syncKeepAlive()
+    }
+
+    // MARK: - 0元抢购预约
+
+    func grabTask(_ activityId: Int64) -> SLGrabTask? {
+        grabTasks.first { $0.activityId == activityId }
+    }
+
+    func upsertGrabTask(_ task: SLGrabTask) {
+        if let idx = grabTasks.firstIndex(where: { $0.activityId == task.activityId }) {
+            grabTasks[idx] = task
+        } else {
+            grabTasks.append(task)
+        }
+        save()
+    }
+
+    func removeGrabTask(_ activityId: Int64) {
+        grabTasks.removeAll { $0.activityId == activityId }
+        save()
+    }
+
+    // MARK: - 试用定时
+
+    func trialJob(_ activityId: Int64) -> SLTrialJob? {
+        trialJobs.first { $0.activityId == activityId }
+    }
+
+    /// 把账号加入某商品的定时申请（同商品只保留一条，多账号合并）。返回是否新建了任务
+    @discardableResult
+    func upsertTrialJob(accountID: UUID, product: SLTrialProduct, targetAt: Int64, lastMsg: String) -> Bool {
+        let title = product.displayTitle
+        let price = product.rPayment.isEmpty ? product.uPrice : product.rPayment
+        if let idx = trialJobs.firstIndex(where: { $0.activityId == product.id }) {
+            if !trialJobs[idx].accountIDs.contains(accountID) { trialJobs[idx].accountIDs.append(accountID) }
+            trialJobs[idx].targetAt = targetAt
+            trialJobs[idx].lastMsg = lastMsg
+            if trialJobs[idx].title.isEmpty { trialJobs[idx].title = title }
+            if trialJobs[idx].img.isEmpty { trialJobs[idx].img = product.img }
+            if trialJobs[idx].platform.isEmpty { trialJobs[idx].platform = product.platform }
+            if trialJobs[idx].price.isEmpty { trialJobs[idx].price = price }
+            save()
+            return false
+        }
+        let job = SLTrialJob(activityId: product.id, accountIDs: [accountID], title: title, img: product.img,
+                             platform: product.platform, price: price, targetAt: targetAt, lastMsg: lastMsg)
+        trialJobs.append(job)
+        save()
+        return true
+    }
+
+    func removeTrialJob(_ activityId: Int64) {
+        trialJobs.removeAll { $0.activityId == activityId }
+        save()
+    }
+
+    // MARK: - 下一波放库存缓存
+
+    func nextAt(of id: Int64, now: Int64? = nil) -> Int64 {
+        guard let v = nextMap[id], let first = v.first else { return 0 }
+        let n = now ?? DXClock.shared.nowServerMs()
+        if first <= n - 2000 { return 0 }
+        return first
+    }
+
+    func setNext(id: Int64, nextAt: Int64) {
+        nextMap[id] = [nextAt, Int64(Date().timeIntervalSince1970 * 1000)]
+        if nextMap.count > 900 {
+            // 防止无限增长：保留最近 600 条
+            let keys = nextMap.sorted { ($0.value.last ?? 0) > ($1.value.last ?? 0) }.prefix(600).map { $0.key }
+            var trimmed: [Int64: [Int64]] = [:]
+            for k in keys { trimmed[k] = nextMap[k] }
+            nextMap = trimmed
+        }
+    }
+
+    func setNotifiedOrderKeys(_ keys: [String]) {
+        notifiedOrderKeys = keys
+    }
+
+    func setGrabOffset(_ sec: Int) {
+        grabOffsetSec = max(0, min(60, sec))
+        save()
+    }
+}

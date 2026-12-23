@@ -276,7 +276,7 @@ struct ContentView: View {
     }
 }
 
-/// 底部标签：抢购（首页） + 设置（关键词提醒 / PushPlus）
+/// 底部标签：抢购（大熊模块） + 石榴抢购（独立模块） + 设置（关键词提醒 / PushPlus，两模块共用）
 struct RootTabView: View {
     @State private var selectedTab = 0
 
@@ -285,12 +285,18 @@ struct RootTabView: View {
             ContentView()
                 .tabItem { Label("抢购", systemImage: "flame.fill") }
                 .tag(0)
+            SLHomeView()
+                .tabItem { Label("石榴抢购", systemImage: "bag.fill") }
+                .tag(1)
             KeywordAlertView()
                 .tabItem { Label("设置", systemImage: "gearshape.fill") }
-                .tag(1)
+                .tag(2)
         }
         .tint(AppTheme.brand)
         .onReceive(NotificationCenter.default.publisher(for: .dxOpenAlerts)) { _ in
+            selectedTab = 2
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .slSelectTab)) { _ in
             selectedTab = 1
         }
     }

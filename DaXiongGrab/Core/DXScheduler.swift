@@ -23,6 +23,7 @@ final class DXScheduler {
         restoreJobs()
         syncKeepAlive()
         DXKeywordAlerts.shared.bootstrap()
+        SLScheduler.shared.bootstrap()
     }
 
     // MARK: - 启动恢复
@@ -391,7 +392,12 @@ final class DXScheduler {
         DXStore.shared.keepAliveEnabled = true
         let alert = DXStore.shared.alertSettings
         let alertNeeded = alert.enabled && !alert.cleanedKeywords.isEmpty
-        let needed = !DXStore.shared.jobs.isEmpty || !runningAccountIDs.isEmpty || alertNeeded
+        // 石榴模块的任务 / 定时同样需要保活
+        let slNeeded = !SLStore.shared.grabTasks.isEmpty
+            || !SLStore.shared.trialJobs.isEmpty
+            || !SLScheduler.shared.runningActivityIDs.isEmpty
+            || !SLScheduler.shared.applyingProductIDs.isEmpty
+        let needed = !DXStore.shared.jobs.isEmpty || !runningAccountIDs.isEmpty || alertNeeded || slNeeded
         if needed {
             if !keepAliveActive { DXKeepAlive.shared.start(); keepAliveActive = true }
         } else {

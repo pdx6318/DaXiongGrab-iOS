@@ -1,0 +1,646 @@
+import SwiftUI
+
+/// 石榴模块路由
+enum SLRoute: Hashable {
+    case zeroList
+    case trialList
+    case search
+    case pending(accountID: UUID?, kind: String, orderId: String)
+}
+
+/// 石榴商品图：使用 16惠选 的 Referer / Origin / UA 绕过图床防盗链
+struct SLImageView: View {
+    let url: URL?
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image = image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Rectangle()
+                    .fill(AppTheme.brandSoft)
+                    .overlay {
+                        Image(systemName: "photo")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.brand.opacity(0.6))
+                    }
+            }
+        }
+        .task(id: url) {
+            guard let url = url else { image = nil; return }
+            var req = URLRequest(url: url)
+            req.setValue(SLConfig.referer, forHTTPHeaderField: "Referer")
+            req.setValue(SLConfig.origin, forHTTPHeaderField: "Origin")
+            req.setValue(SLConfig.userAgent, forHTTPHeaderField: "User-Agent")
+            do {
+                let (data, _) = try await URLSession.shared.data(for: req)
+                image = UIImage(data: data)
+            } catch {
+                image = nil
+            }
+        }
+    }
+}
+
+/// 底部标签「石榴抢购」首页：独立模块（账号 / 0元抢购预约 / 试用定时 / 日志），与大熊模块完全分开
+struct SLHomeView: View {
+    @Bindable private var store = SLStore.shared
+    @Bindable private var scheduler = SLScheduler.shared
+    @State private var path: [SLRoute] = []
+    @State private var showAddSheet = false
+    @State private var editingAccount: SLAccount?
+    @State private var logExpanded = true
+    @State private var showDisclaimer = false
+    @State private var showOffsetSheet = false
+    @State private var toast = ""
+    @State private var toastTask: Task<Void, Never>?
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    statusCard
+
+                    if store.accounts.isEmpty {
+                        emptyAccountsCard
+                    } else {
+                        ForEach(store.accounts) { acc in
+                            SLAccountRow(
+                                account: acc,
+                                displayName: store.displayName(acc),
+                                onEdit: { editingAccount = store.account(acc.id) },
+                                onMine: { path.append(.pending(accountID: acc.id, kind: "mine", orderId: "")) },
+                                onOrders: { path.append(.pending(accountID: acc.id, kind: "order", orderId: "")) },
+                                onDelete: { store.deleteAccount(acc.id) }
+                            )
+                        }
+                        if let first = store.accounts.first(where: { $0.isReady }) {
+                            pendingOrdersEntry(accountID: first.id)
+                        }
+                    }
+
+                    if !store.grabTasks.isEmpty { grabSection }
+                    if !store.trialJobs.isEmpty { trialSection }
+
+                    logPanel
+                    disclaimerButton
+                }
+                .padding()
+            }
+            .background(AppTheme.bg)
+            .navigationTitle("石榴抢购")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("试用") { path.append(.trialList) }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.brand)
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        path.append(.search)
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(AppTheme.brand)
+                    }
+                    .accessibilityLabel("搜索石榴商品")
+                    Button("0元抢购 ›") { path.append(.zeroList) }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.brand)
+                        .buttonStyle(.plain)
+                }
+            }
+            .navigationDestination(for: SLRoute.self) { route in
+                switch route {
+                case .zeroList:
+                    SLZeroListView()
+                case .trialList:
+                    SLTrialListView()
+                case .search:
+                    SLSearchView()
+                case .pending(let accountID, let kind, let orderId):
+                    SLPendingWebView(accountID: accountID, kind: kind, orderId: orderId)
+                }
+            }
+            .sheet(isPresented: $showAddSheet) {
+                SLAccountSheet(editing: nil)
+            }
+            .sheet(item: $editingAccount) { acc in
+                SLAccountSheet(editing: acc)
+            }
+            .sheet(isPresented: $showOffsetSheet) {
+                SLGrabOffsetSheet()
+            }
+            .sheet(isPresented: $showDisclaimer) {
+                disclaimerSheet
+            }
+            .overlay(alignment: .bottom) {
+                if !toast.isEmpty {
+                    Text(toast)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(Color.black.opacity(0.82))
+                        .clipShape(Capsule())
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 24)
+                        .transition(.opacity)
+                }
+            }
+            .onAppear {
+                scheduler.bootstrap()
+                handlePendingTarget()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .slOpenTarget)) { _ in
+                handlePendingTarget()
+            }
+        }
+    }
+
+    // MARK: - 状态卡
+
+    private var statusCard: some View {
+        let running = scheduler.runningActivityIDs.count
+        let applying = scheduler.applyingProductIDs.count
+        let grabWaiting = store.grabTasks.count
+        let trialWaiting = store.trialJobs.count
+        let now = store.nowServerMs
+        let next: Int64? = (store.grabTasks.map { $0.targetAt } + store.trialJobs.map { $0.targetAt })
+            .filter { $0 > now }
+            .min()
+        let title: String = {
+            if running > 0 && applying > 0 { return "0元抢购中 \(running) 个 · 试用申请中 \(applying) 个" }
+            if running > 0 { return "0元抢购进行中（\(running) 个商品）" }
+            if applying > 0 { return "试用申请中（\(applying) 个商品）" }
+            if grabWaiting > 0 || trialWaiting > 0 { return "定时等待中（0元 \(grabWaiting) · 试用 \(trialWaiting)）" }
+            return "空闲中"
+        }()
+        let subtitle: String = {
+            if let n = next {
+                return "下一次启动：\(SLConfig.clock(n)) · 还有 \(SLConfig.countdown(n - now))"
+            }
+            return "添加石榴账号，浏览 0 元抢购与试用商品"
+        }()
+        let dotColor: Color = {
+            if running > 0 || applying > 0 { return AppTheme.state("running") }
+            if grabWaiting > 0 || trialWaiting > 0 { return AppTheme.state("info") }
+            return AppTheme.state("idle")
+        }()
+        return HStack(alignment: .bottom, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 9, height: 9)
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            Spacer(minLength: 4)
+            Button("+ 添加账号") { showAddSheet = true }
+                .buttonStyle(DXPrimaryButton(compact: true))
+        }
+        .dxCard()
+    }
+
+    private var emptyAccountsCard: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "person.crop.circle.badge.plus")
+                .font(.title2)
+                .foregroundStyle(AppTheme.brand.opacity(0.7))
+            Text("暂无石榴账号，点击「+ 添加账号」创建")
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.textHint)
+            Text("推荐手机号密码登录；登录后即可申请试用、预约 0 元抢购")
+                .font(.caption2)
+                .foregroundStyle(AppTheme.textHint)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 22)
+        .dxCard()
+    }
+
+    private func pendingOrdersEntry(accountID: UUID) -> some View {
+        Button {
+            path.append(.pending(accountID: accountID, kind: "order", orderId: ""))
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .foregroundStyle(AppTheme.brand)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("待提交订单")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text("查看已申请到的待提交订单，尽快下单提交（H5 自动带入登录态）")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textHint)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .dxCard()
+    }
+
+    // MARK: - 0元抢购预约列表
+
+    private var grabSection: some View {
+        let tasks = store.grabTasks.sorted { $0.targetAt < $1.targetAt }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text("0元抢购预约（\(tasks.count)）")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Button("整点后 \(store.grabOffsetSec) 秒 ⚙") { showOffsetSheet = true }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppTheme.brand)
+                    .buttonStyle(.plain)
+            }
+            ForEach(tasks) { task in
+                SLGrabTaskRow(task: task) {
+                    scheduler.cancelGrab(task.activityId)
+                    showToast("已取消预约：\(task.displayTitle)")
+                }
+            }
+        }
+        .dxCard()
+    }
+
+    // MARK: - 试用定时列表
+
+    private var trialSection: some View {
+        let jobs = store.trialJobs.sorted { $0.targetAt < $1.targetAt }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("试用定时申请（\(jobs.count)）")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.textPrimary)
+            ForEach(jobs) { job in
+                SLTrialJobRow(job: job) {
+                    scheduler.cancelTrialJob(job.activityId)
+                    showToast("已取消定时：\(job.displayTitle)")
+                }
+            }
+        }
+        .dxCard()
+    }
+
+    // MARK: - 日志
+
+    private var logPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button(logExpanded ? "运行日志 ▾" : "运行日志 ▴") {
+                    withAnimation { logExpanded.toggle() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Button("清空") { store.clearLogs() }
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            if logExpanded {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            if store.logs.isEmpty {
+                                Text("暂无日志。添加石榴账号后，可在「试用」或「0元抢购」中申请 / 预约商品。")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textHint)
+                            } else {
+                                ForEach(store.logs) { line in
+                                    Text("\(line.stamp) [\(line.account)] \(line.text)")
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(AppTheme.logText)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .id(line.id)
+                                }
+                            }
+                        }
+                        .padding(10)
+                    }
+                    .frame(height: 220)
+                    .background(AppTheme.logBG)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .onChange(of: store.logs.count) { _, _ in
+                        if let last = store.logs.last {
+                            withAnimation(.none) { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                    }
+                }
+            }
+        }
+        .dxCard()
+    }
+
+    private var disclaimerButton: some View {
+        Button {
+            showDisclaimer = true
+        } label: {
+            Text("免责声明 ›")
+                .font(.caption)
+                .foregroundStyle(AppTheme.textHint)
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.bottom, 8)
+    }
+
+    private var disclaimerSheet: some View {
+        NavigationStack {
+            ScrollView {
+                Text("免责声明：本软件仅供个人学习与技术研究使用，请勿用于任何商业或非法用途。使用本软件所产生的一切后果由使用者自行承担，开发者不承担任何责任。请遵守相关法律法规及平台服务条款，因违规使用造成的损失与纠纷均与开发者无关。")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .padding()
+            }
+            .navigationTitle("免责声明")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("知道了") { showDisclaimer = false }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    // MARK: - 工具
+
+    private func handlePendingTarget() {
+        guard let t = SLPendingRouter.shared.consume() else { return }
+        if t.kind == "mine" {
+            path.append(.pending(accountID: t.accountID, kind: "mine", orderId: ""))
+        } else if t.kind == "sl_grab_success" || t.kind == "sl_pending" {
+            path.append(.pending(accountID: t.accountID, kind: "buying", orderId: t.orderId))
+        } else {
+            path.append(.pending(accountID: t.accountID, kind: "order", orderId: ""))
+        }
+    }
+
+    private func showToast(_ text: String) {
+        toastTask?.cancel()
+        withAnimation { toast = text }
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation { toast = "" }
+        }
+    }
+}
+
+// MARK: - 账号卡片
+
+struct SLAccountRow: View {
+    let account: SLAccount
+    let displayName: String
+    var onEdit: () -> Void
+    var onMine: () -> Void
+    var onOrders: () -> Void
+    var onDelete: () -> Void
+
+    @State private var confirmDelete = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(AppTheme.state(account.statusColorName))
+                    .frame(width: 8, height: 8)
+                Text(displayName)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                Text(account.statusText)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(AppTheme.state(account.statusColorName))
+                Spacer(minLength: 2)
+                Button("我的 ›") { onMine() }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(account.isReady ? AppTheme.brand : AppTheme.textHint)
+                    .buttonStyle(.plain)
+                    .disabled(!account.isReady)
+                Button("领取 ›") { onOrders() }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(account.isReady ? AppTheme.brand : AppTheme.textHint)
+                    .buttonStyle(.plain)
+                    .disabled(!account.isReady)
+            }
+            HStack(spacing: 6) {
+                if !accountInfo.isEmpty {
+                    Text(accountInfo)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 2)
+                Button("编辑") { onEdit() }
+                    .buttonStyle(DXOutlineButton(compact: true))
+                Button {
+                    confirmDelete = true
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textHint)
+                        .frame(width: 30, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .dxCard()
+        .confirmationDialog("删除该石榴账号？", isPresented: $confirmDelete) {
+            Button("删除", role: .destructive) { onDelete() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("同时会把它从 0 元抢购预约与试用定时任务中移除，不影响大熊账号。")
+        }
+    }
+
+    private var accountInfo: String {
+        var parts: [String] = []
+        if account.serverId > 0 { parts.append("ID \(account.serverId)") }
+        if !account.phone.isEmpty { parts.append(account.phone) }
+        if !account.nickname.isEmpty { parts.append(account.nickname) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - 任务行
+
+struct SLGrabTaskRow: View {
+    let task: SLGrabTask
+    let onCancel: () -> Void
+    @Bindable private var store = SLStore.shared
+
+    private var names: String {
+        let list = task.accountIDs.map { store.displayName(id: $0) }
+        return list.isEmpty ? "全部就绪账号" : list.joined(separator: "、")
+    }
+
+    var body: some View {
+        let remain = task.targetAt - store.nowServerMs
+        HStack(spacing: 10) {
+            SLImageView(url: SLConfig.imageURL(task.img))
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(task.displayTitle)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                Text(remain > 0 ? "还有 \(SLConfig.countdown(remain)) · \(SLConfig.fullDateTime(task.targetAt)) 发起" : "即将执行…")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.state("info"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text("整点后 \(task.offsetSec) 秒 · \(names)")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button("取消") { onCancel() }
+                .buttonStyle(DXSecondaryButton(compact: true))
+        }
+        .padding(10)
+        .background(AppTheme.logBG)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct SLTrialJobRow: View {
+    let job: SLTrialJob
+    let onCancel: () -> Void
+    @Bindable private var store = SLStore.shared
+
+    private var names: String {
+        let list = job.accountIDs.map { store.displayName(id: $0) }
+        return list.isEmpty ? "无账号" : list.joined(separator: "、")
+    }
+
+    var body: some View {
+        let remain = job.targetAt - store.nowServerMs
+        HStack(spacing: 10) {
+            SLImageView(url: SLConfig.imageURL(job.img))
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(job.displayTitle)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                Text(remain > 0 ? "⏰ 还有 \(SLConfig.countdown(remain)) · \(SLConfig.fullDateTime(job.targetAt)) 自动申请" : "⏰ 即将申请…")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.state("info"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(names + (job.lastMsg.isEmpty ? "" : " · \(job.lastMsg)"))
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button("取消") { onCancel() }
+                .buttonStyle(DXSecondaryButton(compact: true))
+        }
+        .padding(10)
+        .background(AppTheme.logBG)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+// MARK: - 抢购偏移设置
+
+struct SLGrabOffsetSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable private var store = SLStore.shared
+    @State private var value: Int = SLConfig.defaultGrabOffsetSec
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("整点后第几秒发起 0 元抢购")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text("石榴站点在整点后 15~17 秒左右放库存，默认整点后 \(SLConfig.defaultGrabOffsetSec) 秒发起。到点前 9 秒会先预热一次请求消耗冷却，再按此偏移准点抢购。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(spacing: 10) {
+                    HStack {
+                        Text("当前设置")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        Spacer()
+                        Text("整点后 \(value) 秒")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(AppTheme.brand)
+                            .monospacedDigit()
+                    }
+                    Stepper(value: $value, in: 0...60) {
+                        Text("调整秒数（0-60）")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    HStack(spacing: 8) {
+                        ForEach([15, 16, 17, 18, 20], id: \.self) { s in
+                            if value == s {
+                                Button("\(s)") { value = s }
+                                    .buttonStyle(DXPrimaryButton(compact: true))
+                            } else {
+                                Button("\(s)") { value = s }
+                                    .buttonStyle(DXOutlineButton(compact: true))
+                            }
+                        }
+                    }
+                }
+                .dxCard()
+                Text("新偏移只影响之后新预约的任务，已预约任务请在列表中取消后重新预约。")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
+                Spacer()
+            }
+            .padding()
+            .background(AppTheme.bg)
+            .navigationTitle("抢购偏移设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        store.setGrabOffset(value)
+                        store.log("设置", "0元抢购发起偏移已设为整点后 \(store.grabOffsetSec) 秒")
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .onAppear { value = store.grabOffsetSec }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

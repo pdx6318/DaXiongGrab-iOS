@@ -159,7 +159,7 @@ final class DXNotifications {
         }
         var lines: [String] = []
         for m in matches.prefix(5) {
-            let time = m.startAtMs > 0 ? "\(DXConfig.formatProductStart(m.startAtMs)) 开抢" : "开抢时间待定"
+            let time = m.startAtMs > 0 ? "\(DXConfig.formatProductStart(m.startAtMs)) 开始" : "开始时间待定"
             lines.append("• \(m.title)（\(time)）")
         }
         if matches.count > 5 {
@@ -245,8 +245,24 @@ final class DXNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if (info["kind"] as? String) == "keyword" {
+        let kind = (info["kind"] as? String) ?? ""
+        let module = (info["module"] as? String) ?? (kind.hasPrefix("sl_") ? "sl" : "dx")
+        if kind == "keyword" {
             NotificationCenter.default.post(name: .dxOpenAlerts, object: nil)
+        } else if module == "sl" {
+            let accID = (info["accountID"] as? String).flatMap { UUID(uuidString: $0) }
+            let orderId = (info["orderId"] as? String) ?? ""
+            if kind == "sl_grab_success" || kind == "sl_pending" {
+                let target = SLNotificationTarget(accountID: accID, orderId: orderId, kind: kind)
+                Task { @MainActor in
+                    SLPendingRouter.shared.receive(target)
+                    NotificationCenter.default.post(name: .slSelectTab, object: nil)
+                }
+            } else {
+                Task { @MainActor in
+                    NotificationCenter.default.post(name: .slSelectTab, object: nil)
+                }
+            }
         } else if let id = info["accountID"] as? String, let uuid = UUID(uuidString: id) {
             NotificationCenter.default.post(name: .dxOpenTaskCenter, object: uuid)
         }

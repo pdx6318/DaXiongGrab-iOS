@@ -50,6 +50,9 @@ final class DXClock: @unchecked Sendable {
         Int64(Date().timeIntervalSince1970 * 1000.0) + offset
     }
 
+    /// 便捷静态入口（与 shared.nowServerMs() 等价）
+    static func nowServerMs() -> Int64 { shared.nowServerMs() }
+
     /// 服务器 epoch 毫秒 → 本机 Date
     func localDate(fromServerMs serverMs: Int64) -> Date {
         Date(timeIntervalSince1970: Double(serverMs - offset) / 1000.0)

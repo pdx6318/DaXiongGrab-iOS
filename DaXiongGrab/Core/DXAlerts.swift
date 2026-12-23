@@ -56,15 +56,15 @@ enum DXPushPlus {
         }
         var lines: [String] = []
         let keywords = Array(Set(matches.map { $0.keyword })).sorted()
-        lines.append("发现 \(totalMatched) 个标题包含关键词的「即将开始」商品（命中关键词：\(keywords.joined(separator: "、"))）")
+        lines.append("发现 \(totalMatched) 个标题包含关键词的商品（命中关键词：\(keywords.joined(separator: "、"))）")
         lines.append("")
         for (idx, m) in matches.enumerated() {
             lines.append("\(idx + 1). \(m.title)")
             let time = m.startAtMs > 0 ? DXConfig.formatProductStart(m.startAtMs) : "待定"
-            lines.append("   开抢时间：\(time)（命中：\(m.keyword)）")
+            lines.append("   开始时间：\(time)（命中：\(m.keyword)）")
         }
         lines.append("")
-        lines.append("—— 来自大熊抢购 · 关键词提醒")
+        lines.append("—— 来自抢购助手 · 关键词提醒（大熊 / 石榴）")
         return (title, lines.joined(separator: "\n"))
     }
 }
@@ -175,71 +175,144 @@ final class DXKeywordAlerts {
         defer { checking = false }
         if manual { toast = "" }
 
-        let now = DXClock.shared.nowServerMs()
+        let now = DXClock.nowServerMs()
+        var matches: [DXAlertMatch] = []
+        var present = Set<String>()
+        var summaryParts: [String] = []
+        var dxFailed = false
+
         do {
             let all = try await DXAPI.fetchAllUpcoming()
             let upcoming = all.filter { $0.startAtMs == 0 || $0.startAtMs > now - 60_000 }
-            var matches: [DXAlertMatch] = []
             for p in upcoming {
+                present.insert(p.tId)
                 let lower = p.title.lowercased()
                 if let kw = keywords.first(where: { lower.contains($0.lowercased()) }) {
-                    matches.append(DXAlertMatch(tId: p.tId, title: p.title, startAtMs: p.startAtMs, keyword: kw))
+                    matches.append(DXAlertMatch(tId: p.tId, title: p.title, startAtMs: p.startAtMs, keyword: kw, module: "dx"))
                 }
             }
-            matches.sort { lhs, rhs in
-                let l = lhs.startAtMs == 0 ? Int64.max : lhs.startAtMs
-                let r = rhs.startAtMs == 0 ? Int64.max : rhs.startAtMs
-                if l != r { return l < r }
-                return lhs.tId < rhs.tId
-            }
+            summaryParts.append("大熊即将开始 \(upcoming.count) 个")
+        } catch {
+            dxFailed = true
+            summaryParts.append("大熊检测失败（\(error.localizedDescription)）")
+        }
 
+        // 石榴模块：与设置里的关键词 / PushPlus 配置共用
+        let sl = await scanShiLiu(keywords: keywords, now: now)
+        matches.append(contentsOf: sl.matches)
+        present.formUnion(sl.present)
+        summaryParts.append(sl.ok ? "石榴命中 \(sl.matches.count) 个（扫描正常）" : "石榴检测失败")
+
+        if dxFailed && !sl.ok {
+            let msg = summaryParts.joined(separator: " · ")
             var st = DXStore.shared.alertSettings
-            let present = Set(upcoming.map { $0.tId })
-            let notified = Set(st.notifiedIds)
-            let fresh = matches.filter { !notified.contains($0.tId) }
-            let toSend = manual ? matches : fresh
-            let merged = Set(st.notifiedIds).union(toSend.map { $0.tId }).intersection(present)
-            st.notifiedIds = Array(merged).sorted()
             st.lastCheckAt = now
-            st.lastMatches = Array(matches.prefix(30))
-            st.lastCheckSummary = "即将开始 \(upcoming.count) 个 · 命中 \(matches.count) 个 · 新 \(fresh.count) 个"
+            st.lastCheckSummary = "检测失败：\(msg)"
             DXStore.shared.alertSettings = st
             DXStore.shared.save()
-            DXStore.shared.log("提醒", "\(DXClock.shared.stamp()) 关键词\(manual ? "手动检测" : "定时检测")：\(st.lastCheckSummary)")
+            DXStore.shared.log("提醒", "\(DXClock.shared.stamp()) 关键词检测失败：\(msg)")
+            if manual { toast = "检测失败：\(msg)" }
+            return
+        }
 
-            if !toSend.isEmpty {
-                DXNotifications.shared.notifyKeywordMatches(toSend, totalMatched: matches.count, keywords: keywords)
-                let token = st.pushplusToken.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !token.isEmpty {
-                    let text = DXPushPlus.formatMatches(titlePrefix: "关键词提醒", matches: toSend, totalMatched: matches.count)
-                    let res = await DXPushPlus.send(token: token, title: text.title, content: text.content)
-                    var latest = DXStore.shared.alertSettings
-                    latest.lastPushAt = DXClock.shared.nowServerMs()
-                    latest.lastPushResult = res.ok ? "推送成功：\(res.message)" : "推送失败：\(res.message)"
-                    DXStore.shared.alertSettings = latest
-                    DXStore.shared.save()
-                    DXStore.shared.log("提醒", "PushPlus \(res.ok ? "推送成功" : "推送失败")：\(res.message)（\(toSend.count) 个商品）")
-                    if manual {
-                        toast = res.ok ? "命中 \(matches.count) 个商品，已发通知并推送微信" : "命中 \(matches.count) 个商品，本地通知已发，但 PushPlus 推送失败：\(res.message)"
-                    }
-                } else if manual {
-                    toast = "命中 \(matches.count) 个商品，已发本地通知（未配置 PushPlus，未推送微信）"
+        matches.sort { lhs, rhs in
+            let l = lhs.startAtMs == 0 ? Int64.max : lhs.startAtMs
+            let r = rhs.startAtMs == 0 ? Int64.max : rhs.startAtMs
+            if l != r { return l < r }
+            return lhs.tId < rhs.tId
+        }
+
+        var st = DXStore.shared.alertSettings
+        let notified = Set(st.notifiedIds)
+        let fresh = matches.filter { !notified.contains($0.tId) }
+        let toSend = manual ? matches : fresh
+        let merged = Set(st.notifiedIds).union(toSend.map { $0.tId }).intersection(present)
+        st.notifiedIds = Array(merged).sorted()
+        st.lastCheckAt = now
+        st.lastMatches = Array(matches.prefix(30))
+        st.lastCheckSummary = "\(summaryParts.joined(separator: " · ")) · 命中 \(matches.count) 个 · 新 \(fresh.count) 个"
+        DXStore.shared.alertSettings = st
+        DXStore.shared.save()
+        DXStore.shared.log("提醒", "\(DXClock.shared.stamp()) 关键词\(manual ? "手动检测" : "定时检测")：\(st.lastCheckSummary)")
+
+        let hadError = dxFailed || !sl.ok
+        if !toSend.isEmpty {
+            DXNotifications.shared.notifyKeywordMatches(toSend, totalMatched: matches.count, keywords: keywords)
+            let token = st.pushplusToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !token.isEmpty {
+                let text = DXPushPlus.formatMatches(titlePrefix: "关键词提醒", matches: toSend, totalMatched: matches.count)
+                let res = await DXPushPlus.send(token: token, title: text.title, content: text.content)
+                var latest = DXStore.shared.alertSettings
+                latest.lastPushAt = DXClock.shared.nowServerMs()
+                latest.lastPushResult = res.ok ? "推送成功：\(res.message)" : "推送失败：\(res.message)"
+                DXStore.shared.alertSettings = latest
+                DXStore.shared.save()
+                DXStore.shared.log("提醒", "PushPlus \(res.ok ? "推送成功" : "推送失败")：\(res.message)（\(toSend.count) 个商品）")
+                if manual {
+                    toast = (res.ok ? "命中 \(matches.count) 个商品，已发通知并推送微信" : "命中 \(matches.count) 个商品，本地通知已发，但 PushPlus 推送失败：\(res.message)")
                 }
             } else if manual {
-                if matches.isEmpty {
-                    toast = "未发现包含关键词的即将开始商品"
-                } else {
-                    toast = "命中的 \(matches.count) 个商品此前已提醒过，暂无新增"
+                toast = "命中 \(matches.count) 个商品，已发本地通知（未配置 PushPlus，未推送微信）"
+            }
+        } else if manual {
+            if matches.isEmpty {
+                toast = hadError ? "检测完成但部分模块失败：\(summaryParts.joined(separator: " · "))" : "未发现包含关键词的商品"
+            } else {
+                toast = "命中的 \(matches.count) 个商品此前已提醒过，暂无新增"
+            }
+        }
+    }
+
+    /// 扫描石榴模块：0 元抢购（有库存 / 即将上线 / 即将开抢 / 还有机会）与试用（state=4 即将开始）
+    private func scanShiLiu(keywords: [String], now: Int64) async -> (matches: [DXAlertMatch], present: Set<String>, ok: Bool) {
+        let store = SLStore.shared
+        let acc = store.accounts.first(where: { $0.hasSession })
+        let session = acc?.session
+        let uid = acc?.serverId ?? 0
+        var matches: [DXAlertMatch] = []
+        var present = Set<String>()
+        var ok = false
+
+        // 0元抢购
+        var page = 1
+        while page <= 8 {
+            guard let res = try? await SLAPI.fetchZeroList(session: session, userId: uid, pageIndex: page, pageSize: 100, states: nil) else { break }
+            ok = true
+            for p in res.items {
+                guard p.state != 7 && p.state != 8 else { continue }
+                let nextAt = store.nextAt(of: p.id, now: now)
+                let active = (p.state == 5 && p.stock > 0) || p.state == 4 || p.state == 6 || nextAt > 0
+                guard active else { continue }
+                let tId = "sl:zero:\(p.id)"
+                present.insert(tId)
+                let lower = p.displayTitle.lowercased()
+                if let kw = keywords.first(where: { lower.contains($0.lowercased()) }) {
+                    matches.append(DXAlertMatch(tId: tId, title: "[石榴0元] \(p.displayTitle)",
+                                                startAtMs: nextAt, keyword: kw, module: "sl"))
                 }
             }
-        } catch {
-            var st = DXStore.shared.alertSettings
-            st.lastCheckAt = now
-            st.lastCheckSummary = "检测失败：\(error.localizedDescription)"
-            DXStore.shared.alertSettings = st
-            DXStore.shared.save()
-            DXStore.shared.log("提醒", "\(DXClock.shared.stamp()) 关键词检测失败：\(error.localizedDescription)")
-            if manual { toast = "检测失败：\(error.localizedDescription)" }
+            if res.items.count < 100 || page * 100 >= res.total { break }
+            page += 1
         }
+
+        // 试用（state=4 即将开始）
+        page = 1
+        while page <= 8 {
+            guard let res = try? await SLAPI.fetchTrialList(session: session, pageIndex: page, pageSize: 100) else { break }
+            ok = true
+            for p in res.items {
+                guard p.state == 4 else { continue }
+                let tId = "sl:trial:\(p.id)"
+                present.insert(tId)
+                let lower = p.displayTitle.lowercased()
+                if let kw = keywords.first(where: { lower.contains($0.lowercased()) }) {
+                    matches.append(DXAlertMatch(tId: tId, title: "[石榴试用] \(p.displayTitle)",
+                                                startAtMs: 0, keyword: kw, module: "sl"))
+                }
+            }
+            if res.items.count < 100 || page * 100 >= res.total { break }
+            page += 1
+        }
+        return (matches, present, ok)
     }
 }

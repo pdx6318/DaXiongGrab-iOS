@@ -18,10 +18,13 @@ struct DaXiongGrabApp: App {
                 Task { @MainActor in
                     DXScheduler.shared.bootstrap()
                     await DXKeywordAlerts.shared.checkIfDue()
+                    await SLScheduler.shared.checkIfDue()
                     DXStore.shared.save()
+                    SLStore.shared.save()
                 }
             case .background:
                 DXStore.shared.save()
+                SLStore.shared.save()
             default:
                 break
             }

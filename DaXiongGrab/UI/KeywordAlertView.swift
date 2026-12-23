@@ -48,7 +48,7 @@ struct KeywordAlertView: View {
                 .padding()
             }
             .background(AppTheme.bg)
-            .navigationTitle("关键词提醒设置")
+            .navigationTitle("关键词提醒 · 推送设置")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 if alerts.nextCheckAt == 0 && alerts.isEnabledAndReady {
@@ -69,7 +69,7 @@ struct KeywordAlertView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.textPrimary)
             }
-            Text("在每个整点和半点（00 分 / 30 分）扫描一次「即将开始」列表，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。开启后后台会保持运行以按时检测。")
+            Text("在每个整点和半点（00 分 / 30 分）扫描一次大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启后后台会保持运行以按时检测。")
                 .font(.caption)
                 .foregroundStyle(AppTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -264,7 +264,7 @@ struct KeywordAlertView: View {
 
             if !store.alertSettings.lastMatches.isEmpty {
                 Divider()
-                Text("上次命中 \(store.alertSettings.lastMatches.count) 个即将开始商品")
+                Text("上次命中 \(store.alertSettings.lastMatches.count) 个商品（大熊 / 石榴共用关键词）")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(AppTheme.textPrimary)
                 ForEach(Array(store.alertSettings.lastMatches.prefix(10))) { m in
@@ -274,7 +274,7 @@ struct KeywordAlertView: View {
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.textPrimary)
                                 .lineLimit(2)
-                            Text("\(m.startAtMs > 0 ? DXConfig.formatProductStart(m.startAtMs) + " 开抢" : "开抢时间待定") · 命中「\(m.keyword)」")
+                            Text("\(m.startAtMs > 0 ? DXConfig.formatProductStart(m.startAtMs) + " 开始" : "开始时间待定") · 命中「\(m.keyword)」")
                                 .font(.caption2)
                                 .foregroundStyle(AppTheme.textHint)
                         }
@@ -361,8 +361,8 @@ struct KeywordAlertView: View {
         pushMessage = ""
         let res = await DXPushPlus.send(
             token: t,
-            title: "大熊抢购 · PushPlus 测试推送",
-            content: "PushPlus 推送配置成功！\n关键词商品命中时会通过这里提醒你。\n发送时间：\(DXConfig.formatDateTime(DXClock.shared.nowServerMs()))"
+            title: "抢购助手 · PushPlus 测试推送",
+            content: "PushPlus 推送配置成功！\n大熊抢购 / 石榴抢购的关键词商品命中时会通过这里提醒你。\n发送时间：\(DXConfig.formatDateTime(DXClock.shared.nowServerMs()))"
         )
         testing = false
         pushMessage = res.ok ? "测试推送成功：\(res.message)，请到微信查看" : "测试推送失败：\(res.message)"
