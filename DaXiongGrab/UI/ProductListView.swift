@@ -53,6 +53,7 @@ struct ProductListView: View {
     @State private var errorText = ""
     @State private var chooser: ChooserRequest?
     @State private var toast = ""
+    @State private var sessionVerified = false
     @FocusState private var searchFocused: Bool
 
     init(targetAccountID: UUID?,
@@ -68,9 +69,14 @@ struct ProductListView: View {
 
     private var subtitle: String {
         if let id = targetAccountID, let acc = store.account(id) {
-            return "为「\(store.displayName(acc))」选商品 · 抢购立即开始 / 定时提前 3 秒"
+            return "为「\(store.displayName(acc))」选商品 · 仅显示该账号可抢（已带 Cookie）"
         }
-        return "点「抢购」立即开抢 · 点「定时」到点自动开抢"
+        return "点「抢购」立即开抢 · 点「定时」到点自动开抢 · 定时前先校验账号能否抢"
+    }
+
+    private var targetSession: String {
+        guard let id = targetAccountID, let acc = store.account(id) else { return "" }
+        return DXConfig.extractSessionValue(acc.session) ?? ""
     }
 
     private var trimmedQuery: String {
@@ -264,6 +270,32 @@ struct ProductListView: View {
             if reset { needsReload = true }
             return
         }
+        // 从账号进入选商品：必须带该账号 Cookie，站点才会只返回该账号能看到的商品；
+        // 先复验登录态，Cookie 失效时站点会退回匿名全量列表，不能当成该账号可选。
+        var session = ""
+        if targetAccountID != nil {
+            guard let s = DXConfig.extractSessionValue(targetSession) else {
+                if reset {
+                    items = []
+                    total = 0
+                    exhausted = true
+                    errorText = "该账号尚未登录，请返回首页点击「登陆」"
+                }
+                return
+            }
+            session = s
+            if reset && !sessionVerified {
+                let state = await DXAPI.checkSession(session)
+                if state == .invalid {
+                    items = []
+                    total = 0
+                    exhausted = true
+                    errorText = "该账号登录已过期，请返回首页点击「登陆」重新登录"
+                    return
+                }
+                if state == .valid { sessionVerified = true }
+            }
+        }
         if reset {
             loading = true
             page = 1
@@ -279,8 +311,8 @@ struct ProductListView: View {
         do {
             if currentFilter == .all {
                 // 「全部」= 进行中 + 即将开始合并去重（站点 status=0 的默认列表并不完整）
-                async let ongoingReq = DXAPI.fetchProducts(status: 1, keywords: kw, pageNo: nextPage, pageSize: 20)
-                async let upcomingReq = DXAPI.fetchProducts(status: 2, keywords: kw, pageNo: nextPage, pageSize: 20)
+                async let ongoingReq = DXAPI.fetchProducts(status: 1, keywords: kw, pageNo: nextPage, pageSize: 20, session: session)
+                async let upcomingReq = DXAPI.fetchProducts(status: 2, keywords: kw, pageNo: nextPage, pageSize: 20, session: session)
                 let ongoingPage = try await ongoingReq
                 let upcomingPage = try await upcomingReq
                 if let offset = ongoingPage.offsetMs ?? upcomingPage.offsetMs {
@@ -313,7 +345,7 @@ struct ProductListView: View {
                 total = max(newTotal, items.count)
             } else {
                 let status = currentFilter == .ongoing ? 1 : 2
-                let result = try await DXAPI.fetchProducts(status: status, keywords: kw, pageNo: nextPage, pageSize: 20)
+                let result = try await DXAPI.fetchProducts(status: status, keywords: kw, pageNo: nextPage, pageSize: 20, session: session)
                 if let offset = result.offsetMs { DXClock.shared.forceUpdate(offset) }
                 if reset {
                     items = result.items
@@ -328,7 +360,7 @@ struct ProductListView: View {
                 }
                 total = result.total
             }
-            Task { await fillStocks(reset: reset) }
+            Task { await fillStocks(reset: reset, session: session) }
         } catch {
             if reset {
                 errorText = error.localizedDescription
@@ -345,11 +377,11 @@ struct ProductListView: View {
         }
     }
 
-    private func fillStocks(reset: Bool) async {
+    private func fillStocks(reset: Bool, session: String) async {
         let snapshot: [Product] = reset ? Array(items.prefix(10)) : Array(items.suffix(8))
         for item in snapshot {
             var p = item
-            if await DXAPI.fillStock(&p) {
+            if await DXAPI.fillStock(&p, session: session) {
                 await MainActor.run {
                     if let idx = items.firstIndex(where: { $0.tId == p.tId }) {
                         items[idx] = p
@@ -534,6 +566,15 @@ private struct ProductRow: View {
 
 // MARK: - 选择账号
 
+/// 单个账号对当前商品的可见性检测状态
+private enum AccountCheckState: Equatable {
+    case checking
+    case visible
+    case restricted
+    case invalidSession
+    case unknown
+}
+
 private struct AccountChooserSheet: View {
     let product: Product
     let action: ProductAction
@@ -541,9 +582,15 @@ private struct AccountChooserSheet: View {
     let store: DXStore
     let onPick: ([UUID]) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var checks: [UUID: AccountCheckState] = [:]
+    @State private var checkingAll = false
 
     private var eligible: [Account] {
         accounts.filter { $0.hasSession && !$0.state.isActive }
+    }
+
+    private var visibleAccounts: [Account] {
+        eligible.filter { checks[$0.id] == .visible }
     }
 
     var body: some View {
@@ -561,33 +608,44 @@ private struct AccountChooserSheet: View {
                             .foregroundStyle(AppTheme.textSecondary)
                     }
                 }
-                if eligible.count > 1 {
-                    Button("全部已登录账号一起\(action.verb)（\(eligible.count) 个）") {
-                        onPick(eligible.map { $0.id })
-                        dismiss()
-                    }
-                    .foregroundStyle(AppTheme.brand)
-                }
-                if accounts.isEmpty {
-                    Text("暂无账号，请先回首页添加账号")
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
-                ForEach(accounts) { acc in
-                    Button {
-                        onPick([acc.id])
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(store.displayName(acc))
-                                .foregroundStyle(AppTheme.textPrimary)
-                            Spacer()
-                            Text(acc.state.isActive ? "任务中" : (acc.hasSession ? "已登录" : "未登录"))
-                                .font(.caption)
-                                .foregroundStyle(acc.state.isActive ? AppTheme.state("warn")
-                                                 : (acc.hasSession ? AppTheme.state("success") : AppTheme.textHint))
+
+                Section {
+                    HStack(alignment: .top, spacing: 8) {
+                        if checkingAll {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(checkingAll
+                             ? "正在带入各账号 Cookie 检测能否看到此商品…"
+                             : "站点会按账号 Cookie 过滤商品：看不到的商品该账号也抢不了，已自动筛掉受限账号。")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        if !eligible.isEmpty {
+                            Button("重新检测") { Task { await runChecks(force: true) } }
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(AppTheme.brand)
+                                .buttonStyle(.plain)
+                                .disabled(checkingAll)
                         }
                     }
-                    .disabled(!acc.hasSession || acc.state.isActive)
+                    if visibleAccounts.count > 1 {
+                        Button("全部可抢账号一起\(action.verb)（\(visibleAccounts.count) 个）") {
+                            onPick(visibleAccounts.map { $0.id })
+                            dismiss()
+                        }
+                        .foregroundStyle(AppTheme.brand)
+                    }
+                }
+
+                Section("选择账号") {
+                    if accounts.isEmpty {
+                        Text("暂无账号，请先回首页添加账号")
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    ForEach(accounts) { acc in
+                        accountRow(acc)
+                    }
                 }
             }
             .navigationTitle("选择账号 · \(action.title)")
@@ -597,5 +655,122 @@ private struct AccountChooserSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .task { await runChecks(force: false) }
+    }
+
+    private func stateFor(_ acc: Account) -> AccountCheckState? {
+        guard acc.hasSession, !acc.state.isActive else { return nil }
+        return checks[acc.id] ?? .checking
+    }
+
+    private func rowEnabled(_ acc: Account) -> Bool {
+        acc.hasSession && !acc.state.isActive && stateFor(acc) == .visible
+    }
+
+    private func accountRow(_ acc: Account) -> some View {
+        let st = stateFor(acc)
+        return Button {
+            onPick([acc.id])
+            dismiss()
+        } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.displayName(acc))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    if let st = st {
+                        switch st {
+                        case .restricted:
+                            Text("该账号看不到此商品（站点限制），不可\(action.verb)")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.state("error"))
+                        case .invalidSession:
+                            Text("登录已过期，请返回首页重新登陆")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.state("error"))
+                        case .unknown:
+                            Text("检测失败，点「重新检测」重试")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.state("warn"))
+                        case .checking, .visible:
+                            EmptyView()
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                statusView(acc: acc, st: st)
+            }
+            .contentShape(Rectangle())
+        }
+        .disabled(!rowEnabled(acc))
+    }
+
+    @ViewBuilder
+    private func statusView(acc: Account, st: AccountCheckState?) -> some View {
+        if acc.state.isActive {
+            Text("任务中")
+                .font(.caption)
+                .foregroundStyle(AppTheme.state("warn"))
+        } else if !acc.hasSession {
+            Text("未登录")
+                .font(.caption)
+                .foregroundStyle(AppTheme.textHint)
+        } else {
+            switch st ?? .checking {
+            case .checking:
+                HStack(spacing: 4) {
+                    ProgressView().controlSize(.small)
+                    Text("检测中…")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textHint)
+                }
+            case .visible:
+                Label("可抢", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.state("success"))
+            case .restricted:
+                Text("不可抢 · 账号受限")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.state("error"))
+            case .invalidSession:
+                Text("登录已过期")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.state("error"))
+            case .unknown:
+                Text("检测失败")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.state("warn"))
+            }
+        }
+    }
+
+    /// 并发检测每个可用账号能否看到该商品（带各自 Cookie 查 /pa/index）
+    private func runChecks(force: Bool) async {
+        guard !checkingAll else { return }
+        let targets = eligible.filter { force || checks[$0.id] == nil || checks[$0.id] == .unknown }
+        guard !targets.isEmpty else { return }
+        checkingAll = true
+        for acc in targets { checks[acc.id] = .checking }
+        let product = self.product
+        await withTaskGroup(of: (UUID, AccountCheckState).self) { group in
+            for acc in targets {
+                let session = acc.session
+                group.addTask {
+                    let res = await DXAPI.checkProductVisibility(session: session,
+                                                                 productID: product.tId,
+                                                                 title: product.title,
+                                                                 sellType: product.sellType)
+                    switch res {
+                    case .visible: return (acc.id, AccountCheckState.visible)
+                    case .restricted: return (acc.id, .restricted)
+                    case .invalidSession: return (acc.id, .invalidSession)
+                    case .unknown: return (acc.id, .unknown)
+                    }
+                }
+            }
+            for await (id, st) in group {
+                checks[id] = st
+            }
+        }
+        checkingAll = false
     }
 }

@@ -1,6 +1,17 @@
 import Foundation
 import SwiftUI
 
+/// 账号卡片点「定时运行」后的校验结果
+enum DXScheduleCheckResult: Equatable {
+    /// 已通过账号可见性校验并开始定时（或已到点直接运行）
+    case scheduled
+    /// 没有可复用的已选商品，需要打开商品列表选商品
+    case needPick
+    /// 被拦下，附带要提示给用户的文案
+    case blocked(String)
+    case ignored
+}
+
 /// 定时与抢购调度中心：对齐安卓 GrabScheduler + GrabService 的核心口径。
 /// 开抢前 3 秒启动、提前 5 分钟重校时钟、开抢前 8 秒复验 Cookie、迟到 1 秒放弃、静音音频保活。
 @MainActor
@@ -94,14 +105,26 @@ final class DXScheduler {
         syncKeepAlive()
     }
 
-    /// 复用账号已选商品重新定时；返回 false 表示需要打开 0元购预告列表选商品
-    @discardableResult
-    func scheduleSelected(accountID: UUID) -> Bool {
-        guard let account = DXStore.shared.account(accountID) else { return false }
-        if account.hasSession && !account.productId.isEmpty && account.productStartAt > 0
-            && account.productStartAt - DXConfig.earlyMs >= DXClock.shared.nowServerMs() - 1000 {
-            let p = Product(tId: account.productId, paId: 0, title: account.productTitle,
-                            imgUrl: "", price: 0, currentPrice: 0, sellType: 2,
+    /// 定时前先用该账号 Cookie 校验它能否看到已选商品（站点带账号 Cookie 会过滤商品，看不到的也抢不了）；
+    /// 通过后复用已选商品定时，否则给出拦截原因。返回 .needPick 表示需要打开商品列表选商品。
+    func scheduleSelectedChecked(accountID: UUID) async -> DXScheduleCheckResult {
+        guard let account = DXStore.shared.account(accountID) else { return .ignored }
+        let name = DXStore.shared.displayName(account)
+        let productID = account.productId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard account.hasSession, !productID.isEmpty, account.productStartAt > 0,
+              account.productStartAt - DXConfig.earlyMs >= DXClock.shared.nowServerMs() - 1000 else {
+            return .needPick
+        }
+        let sellType = account.productStartAt <= DXClock.shared.nowServerMs() ? 1 : 2
+        let vis = await DXAPI.checkProductVisibility(session: account.session,
+                                                    productID: productID,
+                                                    title: account.productTitle,
+                                                    sellType: sellType)
+        guard DXStore.shared.account(accountID) != nil else { return .ignored }
+        switch vis {
+        case .visible:
+            let p = Product(tId: productID, paId: 0, title: account.productTitle,
+                            imgUrl: "", price: 0, currentPrice: 0, sellType: sellType,
                             startAtMs: account.productStartAt, startRaw: "",
                             taskCount: -1, remainCount: -1, isRemain: true)
             if p.startAtMs - DXConfig.earlyMs <= DXClock.shared.nowServerMs() + 200 {
@@ -109,9 +132,17 @@ final class DXScheduler {
             } else {
                 schedule(accountID: accountID, product: p)
             }
-            return true
+            return .scheduled
+        case .restricted:
+            DXStore.shared.log(name, "无法定时：该账号看不到商品「\(account.displayProduct)」（站点限制，看不到也抢不了），请从该账号的商品列表重选")
+            return .blocked("该账号看不到此商品（站点受限），无法定时")
+        case .invalidSession:
+            DXStore.shared.log(name, "无法定时：登录已过期，请重新登录")
+            return .blocked("登录已过期，请重新登陆")
+        case .unknown:
+            DXStore.shared.log(name, "无法定时：无法确认该账号能否看到此商品（网络异常），请稍后重试")
+            return .blocked("检测失败：网络异常，请稍后重试")
         }
-        return false
     }
 
     func runNow(accountID: UUID) {

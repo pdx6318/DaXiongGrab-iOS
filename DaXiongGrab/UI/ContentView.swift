@@ -32,6 +32,8 @@ struct ContentView: View {
     @State private var logExpanded = true
     @State private var showDisclaimer = false
     @State private var resultNotice: DXResultNotice?
+    @State private var toastText = ""
+    @State private var checkingScheduleFor: UUID?
 
     private var scheduler: DXScheduler { DXScheduler.shared }
 
@@ -57,8 +59,20 @@ struct ContentView: View {
                                 onRun: { scheduler.runNow(accountID: account.id) },
                                 onStop: { scheduler.stop(accountID: account.id) },
                                 onSchedule: {
-                                    if !scheduler.scheduleSelected(accountID: account.id) {
-                                        productTarget = ProductTarget(accountID: account.id)
+                                    // 定时前先用该账号 Cookie 校验它能不能看到已选商品（站点按账号过滤商品）
+                                    guard checkingScheduleFor == nil else { return }
+                                    checkingScheduleFor = account.id
+                                    Task { @MainActor in
+                                        let result = await scheduler.scheduleSelectedChecked(accountID: account.id)
+                                        checkingScheduleFor = nil
+                                        switch result {
+                                        case .needPick:
+                                            productTarget = ProductTarget(accountID: account.id)
+                                        case .blocked(let msg):
+                                            showToast(msg)
+                                        case .scheduled, .ignored:
+                                            break
+                                        }
                                     }
                                 },
                                 onOpenProducts: { productTarget = ProductTarget(accountID: account.id) },
@@ -157,6 +171,29 @@ struct ContentView: View {
                     secondaryButton: .cancel(Text("知道了"))
                 )
             }
+            .overlay(alignment: .bottom) {
+                if !toastText.isEmpty {
+                    Text(toastText)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(AppTheme.brand)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 20)
+                        .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toastText = text }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            if toastText == text { withAnimation { toastText = "" } }
         }
     }
 

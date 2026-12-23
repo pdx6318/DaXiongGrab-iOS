@@ -14,6 +14,18 @@ struct ProductPage {
     var offsetMs: Int64?
 }
 
+/// 某商品对某个大熊账号是否可见可抢（站点带账号 Cookie 时会过滤商品列表）
+enum DXProductVisibility: Equatable {
+    /// 该账号能看到、能抢
+    case visible
+    /// 被站点规则过滤：该账号看不到，也抢不了
+    case restricted
+    /// Cookie 已过期 / 未登录
+    case invalidSession
+    /// 网络或接口异常，无法判断
+    case unknown
+}
+
 /// 站点接口层，逐项对应安卓 v2.16.0 的 LoginApi / UserInfoFetcher / ProductApi / GrabEngine。
 enum DXAPI {
     private static let nameKeys = [
@@ -209,14 +221,16 @@ enum DXAPI {
     /// 0元购商品列表通用查询（POST /pa/index）。
     /// status：1 = 进行中，2 = 即将开始；keywords 由服务端按标题模糊匹配（空字符串为不过滤）。
     /// 列表翻页时用响应头 Date 校准服务器时钟。
-    static func fetchProducts(status: Int, keywords: String = "", pageNo: Int, pageSize: Int) async throws -> ProductPage {
+    /// session 非空时带上该账号 Cookie：站点会按账号过滤，只返回该账号能看到的商品。
+    static func fetchProducts(status: Int, keywords: String = "", pageNo: Int, pageSize: Int, session: String = "") async throws -> ProductPage {
         let kw = jsonEscape(keywords)
         let body = "{\"type\":2,\"is_family\":null,\"module_type\":1,\"page_no\":\(pageNo),"
             + "\"page_size\":\(pageSize),\"keywords\":\"\(kw)\",\"status\":\(status)}"
+        let cookie = session.isEmpty ? nil : DXConfig.formatCookie(session)
         let resp = try await DXNetwork.post(
             url: URL(string: DXConfig.baseURL + "/pa/index"),
             body: body,
-            headers: DXNetwork.baseHeaders().merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
+            headers: DXNetwork.baseHeaders(cookie: cookie).merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
             timeout: 10.0
         )
         let root = try parseRoot(resp.text)
@@ -252,6 +266,65 @@ enum DXAPI {
         return all
     }
 
+    /// 判断某商品是否在该账号的可见范围内（带该账号 Cookie 调 /pa/index）：
+    /// 站点带 Cookie 后只返回该账号可抢的商品，且关键词搜索同样受限，因此用商品标题搜索并核对 tId 即可。
+    /// 先复验登录态：Cookie 失效时站点会退回未筛选的匿名列表，不能当成可见。
+    static func checkProductVisibility(session rawSession: String, productID: String, title: String, sellType: Int) async -> DXProductVisibility {
+        guard let session = DXConfig.extractSessionValue(rawSession) else { return .invalidSession }
+        let state = await checkSession(session)
+        if state == .invalid { return .invalidSession }
+        let tid = productID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tid.isEmpty else { return .unknown }
+
+        let titleTrim = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var keywords: [String] = []
+        if !titleTrim.isEmpty {
+            keywords.append(titleTrim)
+            let prefix = String(titleTrim.prefix(6)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if prefix.count >= 2 && prefix != titleTrim { keywords.append(prefix) }
+        }
+        let primary = sellType == 1 ? 1 : 2
+        let statuses = [primary, primary == 1 ? 2 : 1]
+        var anySuccess = false
+
+        if keywords.isEmpty {
+            // 没有商品标题（例如手动只填了商品 ID）：翻该账号的可见列表逐页找，最多 15 页
+            for status in statuses {
+                var pageNo = 1
+                while pageNo <= 15 {
+                    do {
+                        let page = try await fetchProducts(status: status, keywords: "", pageNo: pageNo, pageSize: 100, session: session)
+                        anySuccess = true
+                        if page.items.contains(where: { $0.tId == tid }) { return .visible }
+                        if page.items.isEmpty || page.items.count < 100 { break }
+                        pageNo += 1
+                    } catch {
+                        break
+                    }
+                }
+            }
+            return anySuccess ? .restricted : .unknown
+        }
+
+        for kw in keywords {
+            for status in statuses {
+                var pageNo = 1
+                while pageNo <= 3 {
+                    do {
+                        let page = try await fetchProducts(status: status, keywords: kw, pageNo: pageNo, pageSize: 100, session: session)
+                        anySuccess = true
+                        if page.items.contains(where: { $0.tId == tid }) { return .visible }
+                        if page.items.isEmpty || page.items.count < 100 || pageNo * 100 >= page.total { break }
+                        pageNo += 1
+                    } catch {
+                        break
+                    }
+                }
+            }
+        }
+        return anySuccess ? .restricted : .unknown
+    }
+
     private static func jsonEscape(_ s: String) -> String {
         var out = ""
         for ch in s.unicodeScalars {
@@ -273,14 +346,15 @@ enum DXAPI {
     }
 
     /// POST /pa/detail 补全剩余库存
-    static func fillStock(_ product: inout Product) async -> Bool {
+    static func fillStock(_ product: inout Product, session: String = "") async -> Bool {
         guard product.paId > 0 else { return false }
         let body = "{\"pa_id\":\(product.paId),\"sell_type\":\(product.sellType),\"type\":\"mobile\"}"
         do {
+            let cookie = session.isEmpty ? nil : DXConfig.formatCookie(session)
             let resp = try await DXNetwork.post(
                 url: URL(string: DXConfig.baseURL + "/pa/detail"),
                 body: body,
-                headers: DXNetwork.baseHeaders().merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
+                headers: DXNetwork.baseHeaders(cookie: cookie).merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
                 timeout: 8.0
             )
             let root = try parseRoot(resp.text)
