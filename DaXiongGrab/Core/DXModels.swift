@@ -54,6 +54,8 @@ enum AccountState: String, Codable, Equatable {
 struct Account: Codable, Identifiable, Equatable {
     var id: UUID
     var name: String = ""
+    /// 用户备注（可留空，显示昵称留空时用备注作为显示名）
+    var remark: String? = nil
     var session: String = ""
     var productId: String = ""
     var productTitle: String = ""
@@ -187,6 +189,12 @@ struct DXAlertSettings: Codable, Equatable {
     var autoSLAccountIDs: [String] = []
     /// 已经尝试过自动定时的命中商品 tId（避免重复定时）
     var autoHandledIds: [String] = []
+    /// 检测间隔（分钟，1–720；默认 30）
+    var checkIntervalMin: Int = 30
+    /// 检测时段开始（当天 0 点起的分钟数，默认 06:00 = 360）
+    var activeStartMinute: Int = 6 * 60
+    /// 检测时段结束（当天 0 点起的分钟数，默认 23:00 = 1380）
+    var activeEndMinute: Int = 23 * 60
 
     init() {}
 
@@ -194,6 +202,7 @@ struct DXAlertSettings: Codable, Equatable {
         case enabled, keywords, pushplusToken, lastCheckAt, lastCheckSummary
         case lastPushAt, lastPushResult, lastMatches, notifiedIds
         case autoScheduleEnabled, autoDXAccountIDs, autoSLAccountIDs, autoHandledIds
+        case checkIntervalMin, activeStartMinute, activeEndMinute
     }
 
     /// 兼容旧版 dx_state.json：缺失的新字段使用默认值
@@ -212,6 +221,9 @@ struct DXAlertSettings: Codable, Equatable {
         autoDXAccountIDs = try c.decodeIfPresent([String].self, forKey: .autoDXAccountIDs) ?? []
         autoSLAccountIDs = try c.decodeIfPresent([String].self, forKey: .autoSLAccountIDs) ?? []
         autoHandledIds = try c.decodeIfPresent([String].self, forKey: .autoHandledIds) ?? []
+        checkIntervalMin = try c.decodeIfPresent(Int.self, forKey: .checkIntervalMin) ?? 30
+        activeStartMinute = try c.decodeIfPresent(Int.self, forKey: .activeStartMinute) ?? 6 * 60
+        activeEndMinute = try c.decodeIfPresent(Int.self, forKey: .activeEndMinute) ?? 23 * 60
     }
 
     func encode(to encoder: Encoder) throws {
@@ -229,6 +241,9 @@ struct DXAlertSettings: Codable, Equatable {
         try c.encode(autoDXAccountIDs, forKey: .autoDXAccountIDs)
         try c.encode(autoSLAccountIDs, forKey: .autoSLAccountIDs)
         try c.encode(autoHandledIds, forKey: .autoHandledIds)
+        try c.encode(checkIntervalMin, forKey: .checkIntervalMin)
+        try c.encode(activeStartMinute, forKey: .activeStartMinute)
+        try c.encode(activeEndMinute, forKey: .activeEndMinute)
     }
 
     /// 去掉空白、去重（不区分大小写）后的关键词
@@ -245,6 +260,19 @@ struct DXAlertSettings: Codable, Equatable {
         }
         return out
     }
+
+    /// 检测间隔（1–720 分钟）
+    var clampedIntervalMin: Int { max(1, min(720, checkIntervalMin)) }
+    var clampedStartMinute: Int { max(0, min(1439, activeStartMinute)) }
+    var clampedEndMinute: Int { max(0, min(1439, activeEndMinute)) }
+    /// 检测时段文案，如 06:00–23:00
+    var timeRangeText: String {
+        let s = clampedStartMinute, e = clampedEndMinute
+        if s == e { return "全天" }
+        return String(format: "%02d:%02d–%02d:%02d", s / 60, s % 60, e / 60, e % 60)
+    }
+    /// 频率文案，如 每 30 分钟
+    var intervalText: String { "每 \(clampedIntervalMin) 分钟" }
 
     /// 参与自动定时的大熊账号 UUID 集合
     var autoDXIDs: Set<UUID> { Set(autoDXAccountIDs.compactMap { UUID(uuidString: $0) }) }
@@ -269,6 +297,8 @@ enum GrabResult: Equatable {
     case orderUnknown(String)
     case sessionInvalid
     case stopKeyword(String)
+    /// 站点提示「任务抢光了，下次再来吧」等：本次未抢到，任务结束
+    case soldOut(String)
     case timeout
     case cancelled
     case error(String)

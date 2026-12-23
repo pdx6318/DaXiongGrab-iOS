@@ -89,6 +89,10 @@ final class DXStore {
                 accounts[i].name = ""
                 changed = true
             }
+            if let r = accounts[i].remark, DXConfig.isPhoneLike(r) {
+                accounts[i].remark = nil
+                changed = true
+            }
             // 限制已到期的账号恢复空闲状态
             if accounts[i].state == .limited && grabLimits[accounts[i].id.uuidString] == nil {
                 accounts[i].state = .idle
@@ -184,7 +188,10 @@ final class DXStore {
     }
 
     func displayName(_ account: Account) -> String {
-        if !account.name.isEmpty { return account.name }
+        let nick = account.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !nick.isEmpty && !DXConfig.isPhoneLike(nick) { return nick }
+        let remark = (account.remark ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remark.isEmpty && !DXConfig.isPhoneLike(remark) { return remark }
         if let idx = indexOf(account.id) { return "用户\(idx + 1)" }
         return "用户"
     }

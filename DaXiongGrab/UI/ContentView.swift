@@ -19,17 +19,13 @@ private struct ProductTarget: Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
-private struct LoginTarget: Identifiable {
-    let id = UUID()
-    let account: Account
-}
-
 struct ContentView: View {
     @Bindable private var store = DXStore.shared
     @AppStorage("dx_accounts_collapsed") private var accountsCollapsed = false
     @State private var h5Target: H5Target?
     @State private var productTarget: ProductTarget?
-    @State private var loginTarget: LoginTarget?
+    @State private var showAddAccount = false
+    @State private var editingAccount: Account?
     @State private var logExpanded = true
     @State private var showDisclaimer = false
     @State private var resultNotice: DXResultNotice?
@@ -70,12 +66,11 @@ struct ContentView: View {
                                 autoFocusSearch: target.focusSearch,
                                 onScheduled: {})
             }
-            .sheet(item: $loginTarget) { target in
-                LoginSheet(accountName: store.displayName(target.account),
-                           initialPhone: target.account.phone,
-                           initialPassword: target.account.password) { result in
-                    applyLogin(result, to: target.account.id)
-                }
+            .sheet(isPresented: $showAddAccount) {
+                DXAccountSheet(editing: nil)
+            }
+            .sheet(item: $editingAccount) { acc in
+                DXAccountSheet(editing: acc)
             }
             .sheet(isPresented: $showDisclaimer) {
                 NavigationStack {
@@ -106,16 +101,20 @@ struct ContentView: View {
                 }
             }
             .alert(item: $resultNotice) { notice in
-                Alert(
-                    title: Text(notice.title),
-                    message: Text(notice.body),
-                    primaryButton: .default(Text("去任务中心")) {
-                        if let account = store.account(notice.accountID) {
-                            h5Target = H5Target(account: account, kind: .task)
-                        }
-                    },
-                    secondaryButton: .cancel(Text("知道了"))
-                )
+                if notice.isSuccess {
+                    return Alert(
+                        title: Text(notice.title),
+                        message: Text(notice.body),
+                        primaryButton: .default(Text("去任务中心")) {
+                            if let account = store.account(notice.accountID) {
+                                h5Target = H5Target(account: account, kind: .task)
+                            }
+                        },
+                        secondaryButton: .cancel(Text("知道了"))
+                    )
+                }
+                return Alert(title: Text(notice.title), message: Text(notice.body),
+                             dismissButton: .default(Text("知道了")))
             }
             .overlay(alignment: .bottom) {
                 if !toastText.isEmpty {
@@ -212,8 +211,9 @@ struct ContentView: View {
 
     private var accountsSummary: (scheduled: Int, idle: Int, nextAt: Int64?) {
         let now = store.nowServerMs
+        let logged = store.accounts.filter { $0.hasSession }
         var scheduled = 0
-        for acc in store.accounts {
+        for acc in logged {
             if store.grabLimit(accountID: acc.id) != nil { continue }
             if scheduler.runningAccountIDs.contains(acc.id) || scheduler.waitingAccountIDs.contains(acc.id) {
                 scheduled += 1
@@ -228,7 +228,7 @@ struct ContentView: View {
             }
         }
         let next = store.jobs.map { $0.targetServerAt }.filter { $0 > now }.min()
-        return (scheduled, max(0, store.accounts.count - scheduled), next)
+        return (scheduled, max(0, logged.count - scheduled), next)
     }
 
     private var accountsSection: some View {
@@ -243,7 +243,7 @@ struct ContentView: View {
                             Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(AppTheme.textHint)
-                            Text("已登录 \(store.accounts.count)")
+                            Text("已登录 \(store.accounts.filter { $0.hasSession }.count)")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.textPrimary)
                                 .lineLimit(1)
@@ -279,8 +279,7 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 Spacer(minLength: 4)
                 Button("+ 添加账号") {
-                    store.addAccount()
-                    store.log("账号", "已添加账号")
+                    showAddAccount = true
                 }
                 .buttonStyle(DXPrimaryButton(compact: true))
             }
@@ -299,7 +298,7 @@ struct ContentView: View {
                         AccountCardView(
                             account: account,
                             displayName: store.displayName(account),
-                            onLogin: { loginTarget = LoginTarget(account: account) },
+                            onEdit: { editingAccount = store.account(account.id) },
                             onRun: { scheduler.runNow(accountID: account.id) },
                             onStop: { scheduler.stop(accountID: account.id) },
                             onSchedule: {
@@ -380,23 +379,6 @@ struct ContentView: View {
         "免责声明：本软件仅供个人学习与技术研究使用，请勿用于任何商业或非法用途。使用本软件所产生的一切后果由使用者自行承担，开发者不承担任何责任。请遵守相关法律法规及平台服务条款，因违规使用造成的损失与纠纷均与开发者无关。"
     }
 
-    private func applyLogin(_ result: LoginResultData, to accountID: UUID) {
-        guard var account = store.account(accountID) else { return }
-        account.session = result.session
-        if !result.userJson.isEmpty { account.userJson = result.userJson }
-        if !result.phone.isEmpty { account.phone = result.phone }
-        if !result.password.isEmpty { account.password = result.password }
-        store.updateAccount(account)
-        let name = store.displayName(account)
-        store.log(name, "登录成功，已获取 Cookie，正在识别用户名…")
-        Task {
-            let display = await DXAPI.fetchDisplayName(result.session)
-            if !display.isEmpty, var a = store.account(accountID) {
-                a.name = display
-                store.updateAccount(a)
-            }
-        }
-    }
 }
 
 /// 底部标签：抢购（大熊模块） + 石榴抢购（独立模块） + 设置（关键词提醒 / PushPlus，两模块共用）

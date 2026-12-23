@@ -94,6 +94,11 @@ enum DXGrabEngine {
                             coordinator.stop(with: .accountLimit(limit))
                             return
                         }
+                        if let sold = DXAPI.matchSoldOut(body, usermsg: usermsg) {
+                            log("\(stamp()) \(sold)，本次未抢到，任务已结束")
+                            coordinator.stop(with: .soldOut(sold))
+                            return
+                        }
                         if DXAPI.isSuccess(body, usermsg: usermsg) {
                             log("\(stamp()) 收到 success，已停止抢购，正在查询订单…")
                             coordinator.stop(with: .orderUnknown("抢单接口返回成功，但订单未生成，请手动确认是否抢到"),

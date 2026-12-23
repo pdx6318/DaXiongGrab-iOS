@@ -479,6 +479,23 @@ enum DXAPI {
         (usermsg == "success") || body.contains("\"usermsg\":\"success\"")
     }
 
+    /// 匹配「任务抢光了，下次再来吧」类提示，返回提示文案；没有则返回 nil
+    static func matchSoldOut(_ body: String, usermsg: String?) -> String? {
+        var texts: [String] = []
+        if let u = usermsg, !u.isEmpty { texts.append(u) }
+        if !body.isEmpty {
+            texts.append(body)
+            texts.append(unescape(body))
+        }
+        for kw in DXConfig.soldOutKeywords {
+            if texts.contains(where: { $0.contains(kw) }) {
+                if let u = usermsg, u.contains(kw), !u.isEmpty { return u }
+                return kw
+            }
+        }
+        return nil
+    }
+
     static func matchStopKeyword(_ body: String, usermsg: String?) -> String? {
         for kw in DXConfig.stopKeywords where body.contains(kw) { return kw }
         if let usermsg = usermsg {

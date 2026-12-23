@@ -52,10 +52,12 @@ struct KeywordAlertView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     introCard
-                    keywordsCard
-                    autoScheduleCard
-                    statusCard
-                    pushplusCard
+                    if enabled {
+                        keywordsCard
+                        autoScheduleCard
+                        statusCard
+                        pushplusCard
+                    }
                     licenseCard
                     systemLogCard
                 }
@@ -181,11 +183,13 @@ struct KeywordAlertView: View {
             HStack(spacing: 6) {
                 Image(systemName: "bell.badge.fill")
                     .foregroundStyle(AppTheme.brand)
-                Text("每半小时自动统计一次「即将开始」商品")
+                Text("关键词提醒")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                Text(enabled ? "已开启" : "已关闭")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(enabled ? AppTheme.state("success") : AppTheme.textHint)
                 Spacer(minLength: 2)
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
@@ -202,7 +206,7 @@ struct KeywordAlertView: View {
                 .buttonStyle(.plain)
             }
             if introExpanded {
-                Text("在每个整点和半点（00 分 / 30 分）扫描一次大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启「命中后自动定时抢购」后，还会为勾选的账号自动定时。开启后后台会保持运行以按时检测。")
+                Text("总开关：关闭后关键词、自动定时、检测状态与 PushPlus 相关栏目都会隐藏。开启后在设定的检测时段内按间隔扫描大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启「命中后自动定时抢购」后，还会为勾选的账号自动定时。开启后后台会保持运行以按时检测。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -213,9 +217,92 @@ struct KeywordAlertView: View {
                     .foregroundStyle(AppTheme.textPrimary)
             }
             .tint(AppTheme.brand)
+
+            if enabled {
+                Divider()
+                HStack(spacing: 6) {
+                    Image(systemName: "clock")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textHint)
+                    Text("检测时段")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer(minLength: 4)
+                    DatePicker("", selection: startTimeBinding, displayedComponents: .hourAndMinute)
+                        .labelsHidden()
+                        .environment(\.timeZone, DXConfig.beijingZone)
+                    Text("至")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    DatePicker("", selection: endTimeBinding, displayedComponents: .hourAndMinute)
+                        .labelsHidden()
+                        .environment(\.timeZone, DXConfig.beijingZone)
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "timer")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textHint)
+                    Text("检测间隔")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer(minLength: 4)
+                    Stepper(value: intervalBinding, in: 1...720) {
+                        Text(store.alertSettings.intervalText)
+                            .font(.footnote.weight(.medium).monospacedDigit())
+                            .foregroundStyle(AppTheme.textPrimary)
+                    }
+                    .fixedSize()
+                }
+                Text("默认 06:00–23:00、每 30 分钟检测一次；开始与结束时间相同表示全天，结束早于开始表示跨午夜。时段外不自动检测，「立即检测」不受限制。")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("总开关已关闭，关键词、自动定时、检测状态与 PushPlus 栏目已隐藏。")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textHint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .dxCard()
     }
+
+    // MARK: - 检测时段 / 间隔设置
+
+    private func applyAlertConfig(_ body: (inout DXAlertSettings) -> Void) {
+        var s = store.alertSettings
+        body(&s)
+        store.alertSettings = s
+        store.save()
+        alerts.restart()
+    }
+
+    private var intervalBinding: Binding<Int> {
+        Binding(get: { store.alertSettings.clampedIntervalMin },
+                set: { v in applyAlertConfig { $0.checkIntervalMin = max(1, min(720, v)) } })
+    }
+
+    private func timeBinding(_ kp: WritableKeyPath<DXAlertSettings, Int>) -> Binding<Date> {
+        Binding(get: {
+            let mins = store.alertSettings[keyPath: kp]
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = DXConfig.beijingZone
+            var comps = cal.dateComponents([.year, .month, .day], from: Date())
+            comps.hour = max(0, min(23, mins / 60))
+            comps.minute = max(0, min(59, mins % 60))
+            comps.second = 0
+            return cal.date(from: comps) ?? Date()
+        }, set: { date in
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = DXConfig.beijingZone
+            let comps = cal.dateComponents([.hour, .minute], from: date)
+            let m = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            applyAlertConfig { $0[keyPath: kp] = max(0, min(1439, m)) }
+        })
+    }
+
+    private var startTimeBinding: Binding<Date> { timeBinding(\.activeStartMinute) }
+    private var endTimeBinding: Binding<Date> { timeBinding(\.activeEndMinute) }
 
     // MARK: - 关键词
 

@@ -448,6 +448,7 @@ final class DXScheduler {
                 case .success(let title, _): account.statusNote = "抢到了：\(title)"
                 case .orderUnknown(let msg): account.statusNote = msg
                 case .stopKeyword(let kw): account.statusNote = "命中「\(kw)」"
+                case .soldOut(let msg): account.statusNote = msg.isEmpty ? "未抢到：任务抢光了，下次再来吧" : msg
                 case .error(let msg): account.statusNote = msg
                 case .accountLimit(let limit): account.statusNote = limit.message
                 default: account.statusNote = ""
@@ -469,6 +470,7 @@ final class DXScheduler {
         case .orderUnknown: return .orderUnknown
         case .sessionInvalid: return .sessionInvalid
         case .stopKeyword: return .stopKeyword
+        case .soldOut: return .timeout
         case .timeout: return .timeout
         case .cancelled: return .stopped
         case .error: return .failed

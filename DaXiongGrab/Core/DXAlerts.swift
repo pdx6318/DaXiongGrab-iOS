@@ -116,25 +116,73 @@ final class DXKeywordAlerts {
         }
     }
 
-    /// 回到前台 / 后台抓取时调用：跨过了检测点或距上次超过半小时就补一次检测
+    /// 回到前台 / 后台抓取时调用：跨过检测点就补一次检测（仅在设置的检测时段内）
     func checkIfDue() async {
         let s = DXStore.shared.alertSettings
         guard s.enabled, !s.cleanedKeywords.isEmpty else { return }
         let now = DXClock.shared.nowServerMs()
-        let due = s.lastCheckAt == 0
-            || now - s.lastCheckAt >= DXConfig.alertIntervalMs
-            || Self.nextBoundary(after: s.lastCheckAt) <= now
+        guard Self.isWithinWindow(now, settings: s) else {
+            nextCheckAt = Self.nextSlot(after: now, settings: s)
+            return
+        }
+        let due: Bool
+        if s.lastCheckAt == 0 {
+            due = true
+        } else {
+            due = Self.nextSlot(after: s.lastCheckAt, settings: s) <= now
+        }
         guard due else { return }
         await performCheck(manual: false)
     }
 
-    /// 下一个半小时边界（服务器时钟整点 / 半点，epoch 毫秒）
-    static func nextBoundary(after ms: Int64) -> Int64 {
-        let interval = DXConfig.alertIntervalMs
-        let rem = ms % interval
-        if rem < 0 { return ms + (interval + rem) }
-        let delta = rem == 0 ? interval : interval - rem
-        return ms + delta
+    // MARK: - 检测时段 / 间隔（北京时间）
+
+    /// 服务器毫秒 → 北京时间当天 0 点起的分钟数
+    static func minuteOfDay(_ ms: Int64) -> Int {
+        let shifted = ms + 8 * 3_600_000
+        let dayMs = ((shifted % 86_400_000) + 86_400_000) % 86_400_000
+        return Int(dayMs / 60_000)
+    }
+
+    /// 时段长度（分钟）；开始与结束相同按全天 24 小时；结束早于开始表示跨午夜
+    static func windowLengthMinutes(start: Int, end: Int) -> Int {
+        if start == end { return 1440 }
+        if end > start { return end - start }
+        return end + 1440 - start
+    }
+
+    /// 当前时刻是否在设置的检测时段内
+    static func isWithinWindow(_ ms: Int64, settings: DXAlertSettings) -> Bool {
+        let s = settings.clampedStartMinute
+        let e = settings.clampedEndMinute
+        if s == e { return true }
+        let m = minuteOfDay(ms)
+        if s < e { return m >= s && m <= e }
+        return m >= s || m <= e
+    }
+
+    /// 严格晚于给定时刻的下一个检测点（按检测时段起点对齐，每 N 分钟一个点）
+    static func nextSlot(after ms: Int64, settings: DXAlertSettings) -> Int64 {
+        let start = settings.clampedStartMinute
+        let end = settings.clampedEndMinute
+        let intervalMs = Int64(settings.clampedIntervalMin) * 60_000
+        let lenMs = Int64(windowLengthMinutes(start: start, end: end)) * 60_000
+        let startMs = Int64(start) * 60_000
+        let shifted = ms + 8 * 3_600_000
+        var dayIdx = shifted / 86_400_000
+        if shifted < 0 && shifted % 86_400_000 != 0 { dayIdx -= 1 }
+        let dayStartUtc = dayIdx * 86_400_000 - 8 * 3_600_000
+        for d in -1...2 {
+            let base = dayStartUtc + Int64(d) * 86_400_000 + startMs
+            if base > ms { return base }
+            let diff = ms - base
+            if diff >= 0 && diff <= lenMs {
+                let k = diff / intervalMs + 1
+                let offset = k * intervalMs
+                if offset <= lenMs { return base + offset }
+            }
+        }
+        return dayStartUtc + 86_400_000 + startMs
     }
 
     private func runLoop() async {
@@ -145,11 +193,15 @@ final class DXKeywordAlerts {
                 return
             }
             let now = DXClock.shared.nowServerMs()
-            let next: Int64
-            if s.lastCheckAt == 0 || now - s.lastCheckAt >= DXConfig.alertIntervalMs {
-                next = now
+            var next: Int64
+            if s.lastCheckAt == 0 {
+                next = Self.isWithinWindow(now, settings: s) ? now : Self.nextSlot(after: now, settings: s)
             } else {
-                next = Self.nextBoundary(after: s.lastCheckAt)
+                next = Self.nextSlot(after: s.lastCheckAt, settings: s)
+            }
+            // 错过了多个检测点但当前不在检测时段内：等到下一次时段开始，避免时段外突然检测
+            if next <= now && !Self.isWithinWindow(now, settings: s) {
+                next = Self.nextSlot(after: now, settings: s)
             }
             nextCheckAt = next
             if next > now {

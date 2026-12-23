@@ -88,6 +88,9 @@ final class DXNotifications {
         case .stopKeyword(let kw):
             title = "\(accountName) · 已停止抢购"
             body = "命中「\(kw)」，请换商品重试"
+        case .soldOut(let msg):
+            title = "\(accountName) · 未抢到"
+            body = (msg.isEmpty ? "任务抢光了，下次再来吧" : msg) + "\n本次任务已结束"
         case .timeout:
             title = "\(accountName) · 未抢到"
             body = "抢购时长已到，本次未抢到"
@@ -109,7 +112,12 @@ final class DXNotifications {
         content.title = title
         content.body = body
         content.sound = .default
-        content.userInfo = ["accountID": accountID.uuidString, "kind": "result"]
+        // 只有抢购成功的结果通知允许点击后跳转到该账号的任务中心；未抢到 / 已抢光 / 异常等只展示不跳转
+        content.userInfo = [
+            "accountID": accountID.uuidString,
+            "kind": "result",
+            "navigate": isSuccessResult ? "task" : "none"
+        ]
         if isSuccessResult {
             content.interruptionLevel = .timeSensitive
         }
@@ -145,7 +153,8 @@ final class DXNotifications {
         }
         if !fullImage.isEmpty, let url = URL(string: fullImage) {
             attachImage(url, to: identifier, title: title, body: body,
-                        accountID: accountID.uuidString, timeSensitive: isSuccessResult)
+                        accountID: accountID.uuidString, timeSensitive: isSuccessResult,
+                        navigateOnTap: isSuccessResult)
         }
     }
 
@@ -212,7 +221,7 @@ final class DXNotifications {
     }
 
     private func attachImage(_ url: URL, to identifier: String, title: String, body: String,
-                             accountID: String, timeSensitive: Bool) {
+                             accountID: String, timeSensitive: Bool, navigateOnTap: Bool) {
         var req = URLRequest(url: url)
         req.setValue(DXConfig.referer, forHTTPHeaderField: "Referer")
         req.setValue(DXConfig.origin, forHTTPHeaderField: "Origin")
@@ -228,7 +237,11 @@ final class DXNotifications {
             updatedContent.title = title
             updatedContent.body = body
             updatedContent.sound = .default
-            updatedContent.userInfo = ["accountID": accountID, "kind": "result"]
+            updatedContent.userInfo = [
+                "accountID": accountID,
+                "kind": "result",
+                "navigate": navigateOnTap ? "task" : "none"
+            ]
             updatedContent.interruptionLevel = timeSensitive ? .timeSensitive : .active
             updatedContent.attachments = [attachment]
             let updated = UNNotificationRequest(identifier: identifier, content: updatedContent, trigger: nil)
@@ -270,7 +283,10 @@ final class DXNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
                     NotificationCenter.default.post(name: .slSelectTab, object: nil)
                 }
             }
-        } else if let id = info["accountID"] as? String, let uuid = UUID(uuidString: id) {
+        } else if kind == "result",
+                  (info["navigate"] as? String) == "task",
+                  let id = info["accountID"] as? String, let uuid = UUID(uuidString: id) {
+            // 仅「抢购成功」通知点击后跳到做任务页面；未抢到 / 抢光 / 异常等通知点击不跳转
             NotificationCenter.default.post(name: .dxOpenTaskCenter, object: uuid)
         }
         completionHandler()

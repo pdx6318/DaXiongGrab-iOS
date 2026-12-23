@@ -38,6 +38,13 @@ enum DXConfig {
     static let alertIntervalMs: Int64 = 30 * 60_000
     static let pushplusSendURL = "https://www.pushplus.plus/send"
 
+    /// 站点提示任务已抢光：结束本次任务并按「未抢到」提示原因
+    static let soldOutKeywords = [
+        "任务抢光了，下次再来吧",
+        "抢光了，下次再来吧",
+        "任务抢光了"
+    ]
+
     static let stopKeywords = [
         "活动暂未上线，敬请期待!",
         "您暂时无法领取该任务",

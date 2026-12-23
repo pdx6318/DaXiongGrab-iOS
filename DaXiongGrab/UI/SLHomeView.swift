@@ -234,9 +234,9 @@ struct SLHomeView: View {
             for id in j.accountIDs { ids.insert(id) }
             if next == nil || j.targetAt < next! { next = j.targetAt }
         }
-        let valid = Set(store.accounts.map { $0.id })
+        let valid = Set(store.accounts.filter { $0.isReady }.map { $0.id })
         let scheduled = ids.intersection(valid).count
-        return (scheduled, max(0, store.accounts.count - scheduled), next)
+        return (scheduled, max(0, valid.count - scheduled), next)
     }
 
     private var accountsSection: some View {
@@ -251,7 +251,7 @@ struct SLHomeView: View {
                             Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(AppTheme.textHint)
-                            Text("已登录 \(store.accounts.count)")
+                            Text("已登录 \(store.accounts.filter { $0.isReady }.count)")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.textPrimary)
                                 .lineLimit(1)

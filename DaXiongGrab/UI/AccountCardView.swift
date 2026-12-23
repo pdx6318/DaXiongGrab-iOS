@@ -11,7 +11,7 @@ enum H5Kind: String {
 struct AccountCardView: View {
     let account: Account
     let displayName: String
-    var onLogin: () -> Void
+    var onEdit: () -> Void
     var onRun: () -> Void
     var onStop: () -> Void
     var onSchedule: () -> Void
@@ -25,7 +25,7 @@ struct AccountCardView: View {
 
     init(account: Account,
          displayName: String,
-         onLogin: @escaping () -> Void,
+         onEdit: @escaping () -> Void,
          onRun: @escaping () -> Void,
          onStop: @escaping () -> Void,
          onSchedule: @escaping () -> Void,
@@ -34,7 +34,7 @@ struct AccountCardView: View {
          onDelete: @escaping () -> Void) {
         self.account = account
         self.displayName = displayName
-        self.onLogin = onLogin
+        self.onEdit = onEdit
         self.onRun = onRun
         self.onStop = onStop
         self.onSchedule = onSchedule
@@ -175,7 +175,7 @@ struct AccountCardView: View {
                     .dxInput(monospaced: true)
                     .frame(width: 112)
                     .disabled(isActive || isLimited)
-                Button("登陆") { onLogin() }
+                Button("编辑") { onEdit() }
                     .buttonStyle(DXOutlineButton(compact: true))
                     .disabled(isActive)
                 if isActive {
