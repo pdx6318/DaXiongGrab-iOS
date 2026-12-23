@@ -61,22 +61,6 @@ struct ContentView: View {
             .background(AppTheme.bg)
             .navigationTitle("大熊抢购")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        productTarget = ProductTarget(accountID: nil, filter: .all, focusSearch: true)
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(AppTheme.brand)
-                    }
-                    .accessibilityLabel("搜索商品")
-                    Button("0元购预告 ›") { productTarget = ProductTarget(accountID: nil) }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(AppTheme.brand)
-                        .buttonStyle(.plain)
-                }
-            }
             .navigationDestination(item: $h5Target) { target in
                 H5CenterView(account: target.account, kind: target.kind)
             }
@@ -176,33 +160,54 @@ struct ContentView: View {
             if running > 0 { return "5 并发持续请求，抢购时长固定 8 秒" }
             return "填写商品 ID，登录获取 Cookie 后即可开始"
         }()
-        // 标题 + 副标题在左，「+ 添加账号」贴右下并与副标题那行小字的底部对齐，去掉中间多余空白
-        return HStack(alignment: .bottom, spacing: 8) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(running > 0 ? AppTheme.state("running") : (waiting > 0 ? AppTheme.state("info") : AppTheme.state("idle")))
-                        .frame(width: 9, height: 9)
-                    Text(title)
-                        .font(.headline)
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
+        // 顶部状态 + 底部标签入口（搜索 / 0元购预告）均匀分布
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(running > 0 ? AppTheme.state("running") : (waiting > 0 ? AppTheme.state("info") : AppTheme.state("idle")))
+                    .frame(width: 9, height: 9)
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.8)
             }
-            Spacer(minLength: 4)
-            Button("+ 添加账号") {
-                store.addAccount()
-                store.log("账号", "已添加账号")
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Divider()
+                .overlay(AppTheme.inputStroke)
+            HStack(spacing: 0) {
+                statusEntry(icon: "magnifyingglass", title: "搜索") {
+                    productTarget = ProductTarget(accountID: nil, filter: .all, focusSearch: true)
+                }
+                Divider().frame(height: 14)
+                statusEntry(icon: "calendar.badge.clock", title: "0元购预告") {
+                    productTarget = ProductTarget(accountID: nil)
+                }
             }
-            .buttonStyle(DXPrimaryButton(compact: true))
         }
         .dxCard()
+    }
+
+    private func statusEntry(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.semibold))
+                Text(title)
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(AppTheme.brand)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var accountsSummary: (scheduled: Int, idle: Int, nextAt: Int64?) {
@@ -229,47 +234,55 @@ struct ContentView: View {
     private var accountsSection: some View {
         let s = accountsSummary
         return VStack(alignment: .leading, spacing: 12) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { accountsCollapsed.toggle() }
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(AppTheme.textHint)
-                        Text("账号（\(store.accounts.count)）")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AppTheme.textPrimary)
-                        Spacer(minLength: 4)
-                        Text("定时中 \(s.scheduled)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(s.scheduled > 0 ? AppTheme.state("info") : AppTheme.textSecondary)
-                        Text("·")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textHint)
-                        Text("空闲 \(s.idle)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                    HStack(spacing: 4) {
-                        Image(systemName: "clock")
-                            .font(.caption2)
-                            .foregroundStyle(AppTheme.textHint)
-                        if let next = s.nextAt {
-                            Text("最近定时 \(DXConfig.formatClock(next))")
-                                .font(.caption2)
-                                .foregroundStyle(AppTheme.state("info"))
-                        } else {
-                            Text("暂无定时任务")
+            HStack(alignment: .bottom, spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { accountsCollapsed.toggle() }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.textHint)
+                            Text("账号（\(store.accounts.count)）")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Spacer(minLength: 4)
+                            Text("定时中 \(s.scheduled)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(s.scheduled > 0 ? AppTheme.state("info") : AppTheme.textSecondary)
+                            Text("·")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textHint)
+                            Text("空闲 \(s.idle)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                        HStack(spacing: 4) {
+                            Image(systemName: "clock")
                                 .font(.caption2)
                                 .foregroundStyle(AppTheme.textHint)
+                            if let next = s.nextAt {
+                                Text("最近定时 \(DXConfig.formatClock(next))")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.state("info"))
+                            } else {
+                                Text("暂无定时任务")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textHint)
+                            }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
                     }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                Spacer(minLength: 4)
+                Button("+ 添加账号") {
+                    store.addAccount()
+                    store.log("账号", "已添加账号")
+                }
+                .buttonStyle(DXPrimaryButton(compact: true))
             }
-            .buttonStyle(.plain)
             .dxCard()
 
             if !accountsCollapsed {

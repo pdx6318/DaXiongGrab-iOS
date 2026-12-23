@@ -361,22 +361,26 @@ struct SLZeroRow: View {
                         }
                     }
                     HStack(spacing: 4) {
-                        Text("¥\(displayPrice)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(AppTheme.brand)
                         if isSeckill {
+                            if let orig = originalPriceText {
+                                Text("原价")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textHint)
+                                Text("¥\(orig)")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textHint)
+                                    .strikethrough()
+                            }
                             Text("补贴价")
                                 .font(.caption2)
                                 .foregroundStyle(AppTheme.brand)
-                        }
-                        if let orig = originalPriceText {
-                            Text("原价")
-                                .font(.caption2)
-                                .foregroundStyle(AppTheme.textHint)
-                            Text("¥\(orig)")
-                                .font(.caption2)
-                                .foregroundStyle(AppTheme.textHint)
-                                .strikethrough()
+                            Text("¥\(displayPrice)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.brand)
+                        } else {
+                            Text("¥\(displayPrice)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(AppTheme.brand)
                         }
                     }
                     Text(st.text)
@@ -599,13 +603,7 @@ struct SLZeroDetailSheet: View {
                             .background(AppTheme.secondaryButtonBG)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
-                    Text("¥\(priceText)")
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(AppTheme.brand)
                     if isSeckill {
-                        Text("补贴价")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(AppTheme.brand)
                         if let orig = seckillOriginalPrice {
                             Text("原价")
                                 .font(.caption2)
@@ -615,6 +613,16 @@ struct SLZeroDetailSheet: View {
                                 .foregroundStyle(AppTheme.textHint)
                                 .strikethrough()
                         }
+                        Text("补贴价")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(AppTheme.brand)
+                        Text("¥\(priceText)")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(AppTheme.brand)
+                    } else {
+                        Text("¥\(priceText)")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(AppTheme.brand)
                     }
                 }
                 Text("商品ID \(product.id)")

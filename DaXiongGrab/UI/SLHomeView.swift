@@ -81,30 +81,6 @@ struct SLHomeView: View {
             .background(AppTheme.bg)
             .navigationTitle("石榴抢购")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("试用专区") { path.append(.trialList) }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(AppTheme.brand)
-                    Button("抢购秒杀") { path.append(.seckill) }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(AppTheme.brand)
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        path.append(.search)
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(AppTheme.brand)
-                    }
-                    .accessibilityLabel("搜索石榴商品")
-                    Button("0元抢购 ›") { path.append(.zeroList) }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(AppTheme.brand)
-                        .buttonStyle(.plain)
-                }
-            }
             .navigationDestination(for: SLRoute.self) { route in
                 switch route {
                 case .zeroList:
@@ -186,29 +162,53 @@ struct SLHomeView: View {
             if grabWaiting > 0 || trialWaiting > 0 { return AppTheme.state("info") }
             return AppTheme.state("idle")
         }()
-        return HStack(alignment: .bottom, spacing: 8) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 9, height: 9)
-                    Text(title)
-                        .font(.headline)
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 9, height: 9)
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
-            Spacer(minLength: 4)
-            Button("+ 添加账号") { showAddSheet = true }
-                .buttonStyle(DXPrimaryButton(compact: true))
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            Divider()
+                .overlay(AppTheme.inputStroke)
+            HStack(spacing: 0) {
+                statusEntry(icon: "gift.fill", title: "试用专区") { path.append(.trialList) }
+                Divider().frame(height: 14)
+                statusEntry(icon: "bolt.fill", title: "抢购秒杀") { path.append(.seckill) }
+                Divider().frame(height: 14)
+                statusEntry(icon: "magnifyingglass", title: "搜索") { path.append(.search) }
+                Divider().frame(height: 14)
+                statusEntry(icon: "cart.fill", title: "0元抢购") { path.append(.zeroList) }
+            }
         }
         .dxCard()
+    }
+
+    private func statusEntry(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.semibold))
+                Text(title)
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(AppTheme.brand)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var emptyAccountsCard: some View {
@@ -242,47 +242,52 @@ struct SLHomeView: View {
     private var accountsSection: some View {
         let s = accountsSummary
         return VStack(alignment: .leading, spacing: 12) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { accountsCollapsed.toggle() }
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(AppTheme.textHint)
-                        Text("账号（\(store.accounts.count)）")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(AppTheme.textPrimary)
-                        Spacer(minLength: 4)
-                        Text("定时中 \(s.scheduled)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(s.scheduled > 0 ? AppTheme.state("info") : AppTheme.textSecondary)
-                        Text("·")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textHint)
-                        Text("空闲 \(s.idle)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                    HStack(spacing: 4) {
-                        Image(systemName: "clock")
-                            .font(.caption2)
-                            .foregroundStyle(AppTheme.textHint)
-                        if let next = s.nextAt {
-                            Text("最近定时 \(SLConfig.clock(next))")
-                                .font(.caption2)
-                                .foregroundStyle(AppTheme.state("info"))
-                        } else {
-                            Text("暂无定时任务")
+            HStack(alignment: .bottom, spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { accountsCollapsed.toggle() }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.textHint)
+                            Text("账号（\(store.accounts.count)）")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Spacer(minLength: 4)
+                            Text("定时中 \(s.scheduled)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(s.scheduled > 0 ? AppTheme.state("info") : AppTheme.textSecondary)
+                            Text("·")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textHint)
+                            Text("空闲 \(s.idle)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(AppTheme.textSecondary)
+                        }
+                        HStack(spacing: 4) {
+                            Image(systemName: "clock")
                                 .font(.caption2)
                                 .foregroundStyle(AppTheme.textHint)
+                            if let next = s.nextAt {
+                                Text("最近定时 \(SLConfig.clock(next))")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.state("info"))
+                            } else {
+                                Text("暂无定时任务")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textHint)
+                            }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
                     }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                Spacer(minLength: 4)
+                Button("+ 添加账号") { showAddSheet = true }
+                    .buttonStyle(DXPrimaryButton(compact: true))
             }
-            .buttonStyle(.plain)
             .dxCard()
 
             if !accountsCollapsed {
