@@ -150,7 +150,7 @@ enum LicenseCrypto {
     /// 验证 message 的 UTF-8 字节与 Base64URL(DER) 签名
     static func verify(message: String, signatureB64Url: String) -> Bool {
         guard let pub = publicKey, let sigData = decodeB64Url(signatureB64Url), sigData.count >= 8,
-              let sig = try? P256.Signing.ECDSA.Signature(derRepresentation: sigData) else { return false }
+              let sig = try? P256.Signing.ECDSASignature(derRepresentation: sigData) else { return false }
         return pub.isValidSignature(sig, for: Data(message.utf8))
     }
 }
