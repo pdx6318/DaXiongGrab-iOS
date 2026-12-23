@@ -6,6 +6,7 @@ private struct DXSnapshot: Codable {
     var jobs: [ScheduledJob] = []
     var logs: [LogLine] = []
     var keepAliveEnabled: Bool = true
+    var alertSettings: DXAlertSettings?
 }
 
 /// 全局状态：账号、定时任务、运行日志持久化到 Documents/dx_state.json。
@@ -18,6 +19,8 @@ final class DXStore {
     var jobs: [ScheduledJob] = []
     var logs: [LogLine] = []
     var keepAliveEnabled: Bool = true
+    /// 关键词提醒配置
+    var alertSettings: DXAlertSettings = DXAlertSettings()
     /// 每秒刷新，驱动倒计时与状态文案
     var nowServerMs: Int64 = DXClock.shared.nowServerMs()
 
@@ -49,6 +52,7 @@ final class DXStore {
         jobs = snap.jobs
         logs = snap.logs
         keepAliveEnabled = snap.keepAliveEnabled
+        alertSettings = snap.alertSettings ?? DXAlertSettings()
         // 清理手机号伪装的用户名，与安卓一致：界面绝不显示手机号
         var changed = false
         for i in accounts.indices where DXConfig.isPhoneLike(accounts[i].name) {
@@ -59,7 +63,7 @@ final class DXStore {
     }
 
     func save() {
-        let snap = DXSnapshot(accounts: accounts, jobs: jobs, logs: logs, keepAliveEnabled: keepAliveEnabled)
+        let snap = DXSnapshot(accounts: accounts, jobs: jobs, logs: logs, keepAliveEnabled: keepAliveEnabled, alertSettings: alertSettings)
         guard let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }

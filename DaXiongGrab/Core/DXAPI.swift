@@ -7,6 +7,13 @@ enum DXAPIError: LocalizedError {
     }
 }
 
+/// /pa/index 分页结果
+struct ProductPage {
+    var items: [Product] = []
+    var total: Int = 0
+    var offsetMs: Int64?
+}
+
 /// 站点接口层，逐项对应安卓 v2.16.0 的 LoginApi / UserInfoFetcher / ProductApi / GrabEngine。
 enum DXAPI {
     private static let nameKeys = [
@@ -195,8 +202,17 @@ enum DXAPI {
     }
 
     static func fetchUpcoming(pageNo: Int, pageSize: Int) async throws -> (items: [Product], total: Int, offsetMs: Int64?) {
+        let page = try await fetchProducts(status: 2, pageNo: pageNo, pageSize: pageSize)
+        return (page.items, page.total, page.offsetMs)
+    }
+
+    /// 0元购商品列表通用查询（POST /pa/index）。
+    /// status：1 = 进行中，2 = 即将开始；keywords 由服务端按标题模糊匹配（空字符串为不过滤）。
+    /// 列表翻页时用响应头 Date 校准服务器时钟。
+    static func fetchProducts(status: Int, keywords: String = "", pageNo: Int, pageSize: Int) async throws -> ProductPage {
+        let kw = jsonEscape(keywords)
         let body = "{\"type\":2,\"is_family\":null,\"module_type\":1,\"page_no\":\(pageNo),"
-            + "\"page_size\":\(pageSize),\"keywords\":\"\",\"status\":2}"
+            + "\"page_size\":\(pageSize),\"keywords\":\"\(kw)\",\"status\":\(status)}"
         let resp = try await DXNetwork.post(
             url: URL(string: DXConfig.baseURL + "/pa/index"),
             body: body,
@@ -204,20 +220,56 @@ enum DXAPI {
             timeout: 10.0
         )
         let root = try parseRoot(resp.text)
-        var items: [Product] = []
+        var page = ProductPage()
         let data = root["data"] as? [[String: Any]] ?? []
         for o in data {
             guard let p = parseProduct(o) else { continue }
-            items.append(p)
+            page.items.append(p)
         }
-        var total = (root["total_results"] as? NSNumber)?.intValue ?? 0
-        if total < items.count { total = items.count }
-        let offset: Int64?
+        page.total = (root["total_results"] as? NSNumber)?.intValue ?? 0
+        if page.total < page.items.count { page.total = page.items.count }
         if let sd = resp.serverDateMs {
             let candidate = sd - resp.localMidMs
-            offset = abs(candidate) <= 12 * 3600 * 1000 ? candidate : nil
-        } else { offset = nil }
-        return (items, total, offset)
+            page.offsetMs = abs(candidate) <= 12 * 3600 * 1000 ? candidate : nil
+        }
+        return page
+    }
+
+    /// 拉取全部「即将开始」商品（关键词提醒扫描用），按 100 条一页翻完，最多 8 页
+    static func fetchAllUpcoming() async throws -> [Product] {
+        var all: [Product] = []
+        var seen = Set<String>()
+        var pageNo = 1
+        while pageNo <= 8 {
+            let page = try await fetchProducts(status: 2, keywords: "", pageNo: pageNo, pageSize: 100)
+            for p in page.items where !seen.contains(p.tId) {
+                seen.insert(p.tId)
+                all.append(p)
+            }
+            if page.items.isEmpty || all.count >= page.total { break }
+            pageNo += 1
+        }
+        return all
+    }
+
+    private static func jsonEscape(_ s: String) -> String {
+        var out = ""
+        for ch in s.unicodeScalars {
+            switch ch.value {
+            case 0x22: out += "\\\""
+            case 0x5C: out += "\\\\"
+            case 0x0A: out += "\\n"
+            case 0x0D: out += "\\r"
+            case 0x09: out += "\\t"
+            default:
+                if ch.value < 0x20 {
+                    out += String(format: "\\u%04x", ch.value)
+                } else {
+                    out.unicodeScalars.append(ch)
+                }
+            }
+        }
+        return out
     }
 
     /// POST /pa/detail 补全剩余库存

@@ -1,0 +1,376 @@
+import SwiftUI
+
+/// 「设置」标签页：关键词提醒（多关键词 + 每半小时检测 + 本地通知 + PushPlus 推送）
+struct KeywordAlertView: View {
+    @Bindable private var store = DXStore.shared
+    @Bindable private var alerts = DXKeywordAlerts.shared
+    @State private var newKeyword = ""
+    @State private var testing = false
+    @State private var pushMessage = ""
+
+    private var keywords: [String] { store.alertSettings.cleanedKeywords }
+    private var token: String { store.alertSettings.pushplusToken }
+    private var enabled: Bool { store.alertSettings.enabled }
+
+    private var enabledBinding: Binding<Bool> {
+        Binding(get: { store.alertSettings.enabled },
+                set: { value in
+                    var s = store.alertSettings
+                    s.enabled = value
+                    store.alertSettings = s
+                    store.save()
+                    alerts.restart()
+                    DXScheduler.shared.syncKeepAlive()
+                    store.log("提醒", value ? "已开启关键词提醒（每半小时检测一次）" : "已关闭关键词提醒")
+                    if value { Task { await alerts.checkIfDue() } }
+                })
+    }
+
+    private var tokenBinding: Binding<String> {
+        Binding(get: { store.alertSettings.pushplusToken },
+                set: { value in
+                    var s = store.alertSettings
+                    s.pushplusToken = value
+                    store.alertSettings = s
+                    store.save()
+                })
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    introCard
+                    keywordsCard
+                    pushplusCard
+                    statusCard
+                }
+                .padding()
+            }
+            .background(AppTheme.bg)
+            .navigationTitle("关键词提醒设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                if alerts.nextCheckAt == 0 && alerts.isEnabledAndReady {
+                    alerts.restart()
+                }
+            }
+        }
+    }
+
+    // MARK: - 说明与开关
+
+    private var introCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "bell.badge.fill")
+                    .foregroundStyle(AppTheme.brand)
+                Text("每半小时自动统计一次「即将开始」商品")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+            }
+            Text("在每个整点和半点（00 分 / 30 分）扫描一次「即将开始」列表，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。开启后后台会保持运行以按时检测。")
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Toggle(isOn: enabledBinding) {
+                Text("开启关键词提醒")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(AppTheme.textPrimary)
+            }
+            .tint(AppTheme.brand)
+        }
+        .dxCard()
+    }
+
+    // MARK: - 关键词
+
+    private var keywordsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("关键词（可设置多个）")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Text("\(keywords.count) 个")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            if keywords.isEmpty {
+                Text("还没有关键词。添加后，标题包含任意一个关键词的商品都会提醒。")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textHint)
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 86), spacing: 8, alignment: .leading)],
+                          alignment: .leading, spacing: 8) {
+                    ForEach(keywords, id: \.self) { kw in
+                        HStack(spacing: 4) {
+                            Text(kw)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(AppTheme.brand)
+                                .lineLimit(1)
+                            Button {
+                                removeKeyword(kw)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textHint)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(AppTheme.brandSoft)
+                        .clipShape(Capsule())
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                TextField("输入关键词，如：抽纸", text: $newKeyword)
+                    .textFieldStyle(.plain)
+                    .dxInput()
+                    .submitLabel(.done)
+                    .autocorrectionDisabled(true)
+                    .onSubmit { addKeyword() }
+                Button("添加") { addKeyword() }
+                    .buttonStyle(DXPrimaryButton(compact: true))
+            }
+            Text("可用逗号一次添加多个；标题包含任一词即命中（不区分大小写）。")
+                .font(.caption2)
+                .foregroundStyle(AppTheme.textHint)
+        }
+        .dxCard()
+    }
+
+    // MARK: - PushPlus
+
+    private var pushplusCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("PushPlus 推送加")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Text(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未配置" : "已配置")
+                    .font(.caption)
+                    .foregroundStyle(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AppTheme.textHint : AppTheme.state("success"))
+            }
+            Text("微信扫码登录 pushplus.plus → 复制「一对一推送」的 token 粘贴到下面。配置后命中的商品会同步推送到微信；留空则只发本机通知。")
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("粘贴 PushPlus token", text: tokenBinding)
+                .textFieldStyle(.plain)
+                .dxInput()
+                .autocapitalization(.none)
+                .autocorrectionDisabled(true)
+            HStack(spacing: 8) {
+                Button {
+                    Task { await sendTestPush() }
+                } label: {
+                    HStack(spacing: 6) {
+                        if testing { ProgressView().controlSize(.small) }
+                        Text(testing ? "发送中…" : "发送测试推送")
+                    }
+                }
+                .buttonStyle(DXOutlineButton(compact: true))
+                .disabled(testing)
+
+                if !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("清空 token") {
+                        var s = store.alertSettings
+                        s.pushplusToken = ""
+                        s.lastPushResult = ""
+                        store.alertSettings = s
+                        store.save()
+                        pushMessage = ""
+                    }
+                    .buttonStyle(DXSecondaryButton(compact: true))
+                }
+                Spacer(minLength: 0)
+            }
+            if !pushMessage.isEmpty {
+                Text(pushMessage)
+                    .font(.caption)
+                    .foregroundStyle(pushMessage.contains("成功") ? AppTheme.state("success") : AppTheme.state("error"))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if !store.alertSettings.lastPushResult.isEmpty {
+                Text("上次推送：\(store.alertSettings.lastPushResult)")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
+            }
+            if let url = URL(string: "https://www.pushplus.plus/") {
+                Link(destination: url) {
+                    HStack(spacing: 4) {
+                        Text("打开 pushplus.plus 获取 token")
+                        Image(systemName: "arrow.up.right.square")
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppTheme.brand)
+                }
+            }
+        }
+        .dxCard()
+    }
+
+    // MARK: - 检测状态
+
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("检测状态")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                if alerts.checking {
+                    HStack(spacing: 4) {
+                        ProgressView().controlSize(.small)
+                        Text("检测中…").font(.caption).foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+            }
+
+            if !enabled {
+                Text("关键词提醒已关闭，不会自动检测。")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            } else if keywords.isEmpty {
+                Text("添加关键词后会自动开始检测。")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            } else {
+                let left = alerts.nextCheckAt - store.nowServerMs
+                if alerts.nextCheckAt > 0 && left > 0 {
+                    Text("下次检测：\(DXConfig.formatDateTime(alerts.nextCheckAt)) · 还有 \(DXConfig.countdown(left))")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("info"))
+                } else {
+                    Text("等待开始检测…")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+
+            if store.alertSettings.lastCheckAt > 0 {
+                Text("上次检测：\(DXConfig.formatDateTime(store.alertSettings.lastCheckAt))")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                if !store.alertSettings.lastCheckSummary.isEmpty {
+                    Text(store.alertSettings.lastCheckSummary)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+            }
+
+            if !store.alertSettings.lastMatches.isEmpty {
+                Divider()
+                Text("上次命中 \(store.alertSettings.lastMatches.count) 个即将开始商品")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                ForEach(Array(store.alertSettings.lastMatches.prefix(10))) { m in
+                    HStack(alignment: .top, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(m.title)
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .lineLimit(2)
+                            Text("\(m.startAtMs > 0 ? DXConfig.formatProductStart(m.startAtMs) + " 开抢" : "开抢时间待定") · 命中「\(m.keyword)」")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textHint)
+                        }
+                        Spacer(minLength: 2)
+                    }
+                }
+            }
+
+            Button {
+                Task { await alerts.performCheck(manual: true) }
+            } label: {
+                HStack(spacing: 6) {
+                    if alerts.checking { ProgressView().tint(.white) }
+                    Text(alerts.checking ? "正在检测…" : "立即检测")
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(DXPrimaryButton())
+            .disabled(alerts.checking)
+
+            if !alerts.toast.isEmpty {
+                Text(alerts.toast)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("提示：手动「立即检测」会把当前命中的商品重新通知一次（不受“已提醒过”限制），可用于测试通知和 PushPlus。")
+                .font(.caption2)
+                .foregroundStyle(AppTheme.textHint)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .dxCard()
+    }
+
+    // MARK: - 动作
+
+    private func addKeyword() {
+        let parts = newKeyword
+            .components(separatedBy: CharacterSet(charactersIn: ",，、;；\n"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return }
+        var s = store.alertSettings
+        let existing = Set(s.cleanedKeywords.map { $0.lowercased() })
+        var added = 0
+        for p in parts {
+            let lower = p.lowercased()
+            if existing.contains(lower) { continue }
+            if s.keywords.contains(where: { $0.lowercased() == lower }) { continue }
+            s.keywords.append(p)
+            added += 1
+        }
+        s.keywords = s.cleanedKeywords
+        store.alertSettings = s
+        store.save()
+        newKeyword = ""
+        if added > 0 {
+            store.log("提醒", "已添加关键词（共 \(s.cleanedKeywords.count) 个）：\(s.cleanedKeywords.joined(separator: "、"))")
+            alerts.restart()
+            DXScheduler.shared.syncKeepAlive()
+            Task { await alerts.checkIfDue() }
+        }
+    }
+
+    private func removeKeyword(_ kw: String) {
+        var s = store.alertSettings
+        s.keywords.removeAll { $0.lowercased() == kw.lowercased() }
+        s.keywords = s.cleanedKeywords
+        store.alertSettings = s
+        store.save()
+        store.log("提醒", "已删除关键词：\(kw)（剩余 \(s.cleanedKeywords.count) 个）")
+        alerts.restart()
+        DXScheduler.shared.syncKeepAlive()
+    }
+
+    private func sendTestPush() async {
+        let t = store.alertSettings.pushplusToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else {
+            pushMessage = "请先填写 PushPlus token"
+            return
+        }
+        testing = true
+        pushMessage = ""
+        let res = await DXPushPlus.send(
+            token: t,
+            title: "大熊抢购 · PushPlus 测试推送",
+            content: "PushPlus 推送配置成功！\n关键词商品命中时会通过这里提醒你。\n发送时间：\(DXConfig.formatDateTime(DXClock.shared.nowServerMs()))"
+        )
+        testing = false
+        pushMessage = res.ok ? "测试推送成功：\(res.message)，请到微信查看" : "测试推送失败：\(res.message)"
+        var s = store.alertSettings
+        s.lastPushAt = DXClock.shared.nowServerMs()
+        s.lastPushResult = res.ok ? "推送成功：\(res.message)" : "推送失败：\(res.message)"
+        store.alertSettings = s
+        store.save()
+        store.log("提醒", "PushPlus 测试推送\(res.ok ? "成功" : "失败")：\(res.message)")
+    }
+}

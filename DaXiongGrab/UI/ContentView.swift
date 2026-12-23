@@ -12,6 +12,8 @@ private struct H5Target: Identifiable, Hashable {
 private struct ProductTarget: Identifiable, Hashable {
     let id = UUID()
     let accountID: UUID?
+    var filter: ProductFilter = .upcoming
+    var focusSearch: Bool = false
 
     static func == (lhs: ProductTarget, rhs: ProductTarget) -> Bool { lhs.id == rhs.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -84,7 +86,15 @@ struct ContentView: View {
             .navigationTitle("大熊抢购")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        productTarget = ProductTarget(accountID: nil, filter: .all, focusSearch: true)
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(AppTheme.brand)
+                    }
+                    .accessibilityLabel("搜索商品")
                     Button("0元购预告 ›") { productTarget = ProductTarget(accountID: nil) }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppTheme.brand)
@@ -95,7 +105,10 @@ struct ContentView: View {
                 H5CenterView(account: target.account, kind: target.kind)
             }
             .navigationDestination(item: $productTarget) { target in
-                ProductListView(targetAccountID: target.accountID, onScheduled: {})
+                ProductListView(targetAccountID: target.accountID,
+                                initialFilter: target.filter,
+                                autoFocusSearch: target.focusSearch,
+                                onScheduled: {})
             }
             .sheet(item: $loginTarget) { target in
                 LoginSheet(accountName: store.displayName(target.account),
@@ -164,29 +177,31 @@ struct ContentView: View {
             if running > 0 { return "5 并发持续请求，抢购时长固定 8 秒" }
             return "填写商品 ID，登录获取 Cookie 后即可开始"
         }()
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(running > 0 ? AppTheme.state("running") : (waiting > 0 ? AppTheme.state("info") : AppTheme.state("idle")))
-                    .frame(width: 9, height: 9)
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer(minLength: 4)
-            }
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(AppTheme.textSecondary)
-            HStack {
-                Spacer()
-                Button("+ 添加账号") {
-                    store.addAccount()
-                    store.log("系统", "已添加账号")
+        // 标题 + 副标题在左，「+ 添加账号」贴右下并与副标题那行小字的底部对齐，去掉中间多余空白
+        return HStack(alignment: .bottom, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(running > 0 ? AppTheme.state("running") : (waiting > 0 ? AppTheme.state("info") : AppTheme.state("idle")))
+                        .frame(width: 9, height: 9)
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
-                .buttonStyle(DXPrimaryButton(compact: true))
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
+            Spacer(minLength: 4)
+            Button("+ 添加账号") {
+                store.addAccount()
+                store.log("系统", "已添加账号")
+            }
+            .buttonStyle(DXPrimaryButton(compact: true))
         }
         .dxCard()
     }
@@ -257,6 +272,26 @@ struct ContentView: View {
                 a.name = display
                 store.updateAccount(a)
             }
+        }
+    }
+}
+
+/// 底部标签：抢购（首页） + 设置（关键词提醒 / PushPlus）
+struct RootTabView: View {
+    @State private var selectedTab = 0
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            ContentView()
+                .tabItem { Label("抢购", systemImage: "flame.fill") }
+                .tag(0)
+            KeywordAlertView()
+                .tabItem { Label("设置", systemImage: "gearshape.fill") }
+                .tag(1)
+        }
+        .tint(AppTheme.brand)
+        .onReceive(NotificationCenter.default.publisher(for: .dxOpenAlerts)) { _ in
+            selectedTab = 1
         }
     }
 }

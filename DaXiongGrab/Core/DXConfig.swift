@@ -34,6 +34,10 @@ enum DXConfig {
     static let grabTimeout: TimeInterval = 6.0
     static let defaultProductID = "7628270"
 
+    /// 关键词提醒：每半小时（整点 / 半点）在「即将开始」列表里扫描一次
+    static let alertIntervalMs: Int64 = 30 * 60_000
+    static let pushplusSendURL = "https://www.pushplus.plus/send"
+
     static let stopKeywords = [
         "活动暂未上线，敬请期待!",
         "您暂时无法领取该任务",

@@ -7,7 +7,7 @@ struct DaXiongGrabApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootTabView()
                 .onAppear {
                     DXScheduler.shared.bootstrap()
                 }
@@ -17,6 +17,7 @@ struct DaXiongGrabApp: App {
             case .active:
                 Task { @MainActor in
                     DXScheduler.shared.bootstrap()
+                    await DXKeywordAlerts.shared.checkIfDue()
                     DXStore.shared.save()
                 }
             case .background:

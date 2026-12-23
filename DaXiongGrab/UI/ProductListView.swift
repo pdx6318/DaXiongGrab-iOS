@@ -1,71 +1,120 @@
 import SwiftUI
 
+/// 商品筛选：全部（进行中 + 即将开始合并）、进行中、即将开始
+enum ProductFilter: Int, CaseIterable, Identifiable {
+    case all = 0
+    case ongoing = 1
+    case upcoming = 2
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .ongoing: return "进行中"
+        case .upcoming: return "即将开始"
+        }
+    }
+}
+
+/// 商品操作：立即抢购 / 定时抢购
+private enum ProductAction {
+    case runNow
+    case schedule
+
+    var title: String { self == .runNow ? "立即抢购" : "定时抢购" }
+    var verb: String { self == .runNow ? "抢购" : "定时" }
+}
+
+private struct ChooserRequest: Identifiable {
+    let id = UUID()
+    let product: Product
+    let action: ProductAction
+}
+
 struct ProductListView: View {
-    /// nil 表示从顶栏进入（可选账号）；非 nil 表示从某账号卡片进入（直接为该账号定时）
+    /// nil 表示从首页进入（需选账号）；非 nil 表示为该账号直接操作
     let targetAccountID: UUID?
+    let initialFilter: ProductFilter
+    let autoFocusSearch: Bool
     let onScheduled: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Bindable private var store = DXStore.shared
     @State private var items: [Product] = []
+    @State private var query = ""
+    @State private var filter: ProductFilter
     @State private var page = 1
     @State private var total = 0
     @State private var loading = false
     @State private var loadingMore = false
+    @State private var exhausted = false
+    @State private var needsReload = false
     @State private var errorText = ""
-    @State private var chooserProduct: Product?
+    @State private var chooser: ChooserRequest?
     @State private var toast = ""
+    @FocusState private var searchFocused: Bool
+
+    init(targetAccountID: UUID?,
+         initialFilter: ProductFilter = .upcoming,
+         autoFocusSearch: Bool = false,
+         onScheduled: @escaping () -> Void) {
+        self.targetAccountID = targetAccountID
+        self.initialFilter = initialFilter
+        self.autoFocusSearch = autoFocusSearch
+        self.onScheduled = onScheduled
+        _filter = State(initialValue: initialFilter)
+    }
 
     private var subtitle: String {
         if let id = targetAccountID, let acc = store.account(id) {
-            return "为「\(store.displayName(acc))」选商品 · 开抢前 3 秒自动开始"
+            return "为「\(store.displayName(acc))」选商品 · 抢购立即开始 / 定时提前 3 秒"
         }
-        return "点商品即可定时 · 开抢前 3 秒自动开始"
+        return "点「抢购」立即开抢 · 点「定时」到点自动开抢"
+    }
+
+    private var trimmedQuery: String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                Spacer()
-                Button("刷新") { Task { await load(reset: true) } }
-                    .font(.subheadline)
-                    .foregroundStyle(AppTheme.brand)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(AppTheme.card)
+            searchBar
+            filterBar
 
             if !toast.isEmpty {
                 Text(toast)
                     .font(.caption)
                     .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(AppTheme.brand)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .padding(.top, 6)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 8)
             }
 
             ScrollView {
                 LazyVStack(spacing: 10) {
                     if loading && items.isEmpty {
-                        HStack { ProgressView(); Text("正在加载 0元购 即将开始商品…").font(.subheadline) }
-                            .padding(.top, 40)
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("正在加载商品…").font(.subheadline).foregroundStyle(AppTheme.textSecondary)
+                        }
+                        .padding(.top, 40)
                     } else if !errorText.isEmpty && items.isEmpty {
                         VStack(spacing: 8) {
                             Text("加载失败：\(errorText)\n点击重试")
                                 .font(.subheadline)
                                 .foregroundStyle(AppTheme.textSecondary)
                                 .multilineTextAlignment(.center)
-                            Button("刷新") { Task { await load(reset: true) } }
+                            Button("重新加载") { Task { await load(reset: true) } }
                                 .buttonStyle(DXOutlineButton())
                         }
                         .padding(.top, 40)
                     } else if items.isEmpty {
-                        Text("暂无即将开始的 0元购 商品")
+                        Text(trimmedQuery.isEmpty ? "暂无商品" : "没有找到包含「\(trimmedQuery)」的商品")
                             .font(.subheadline)
                             .foregroundStyle(AppTheme.textSecondary)
                             .padding(.top, 40)
@@ -74,15 +123,15 @@ struct ProductListView: View {
                             ProductRow(product: product,
                                        nowServerMs: store.nowServerMs,
                                        scheduledText: scheduledText(for: product),
-                                       onTap: { choose(product) })
+                                       onRun: { act(.runNow, on: product) },
+                                       onSchedule: { act(.schedule, on: product) })
                         }
                         if loadingMore {
                             ProgressView("加载中…").padding()
-                        } else if items.count < total {
-                            Button("上拉加载更多") { Task { await load(reset: false) } }
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textSecondary)
+                        } else if !exhausted && items.count < total {
+                            ProgressView()
                                 .padding()
+                                .onAppear { Task { await load(reset: false) } }
                         } else {
                             Text("没有更多了")
                                 .font(.caption2)
@@ -96,43 +145,208 @@ struct ProductListView: View {
             .refreshable { await load(reset: true) }
         }
         .background(AppTheme.bg)
-        .navigationTitle("0元购 · 即将开始")
+        .navigationTitle("0元购商品")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load(reset: true) }
-        .sheet(item: $chooserProduct) { product in
-            AccountChooserSheet(product: product, accounts: store.accounts, store: store) { ids in
-                for id in ids { DXScheduler.shared.schedule(accountID: id, product: product) }
-                onScheduled()
-                showToast("已为 \(ids.count) 个账号定时：\(DXConfig.formatProductStart(product.startAtMs)) 开抢（提前 3 秒）")
+        .onChange(of: filter) { _, _ in
+            Task { await load(reset: true) }
+        }
+        .onChange(of: query) { _, newValue in
+            // 输入停顿 0.5 秒自动搜索；清空立即恢复全部
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Task { await load(reset: true) }
+            } else {
+                Task {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    if query == newValue { await load(reset: true) }
+                }
+            }
+        }
+        .onAppear {
+            if autoFocusSearch {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    searchFocused = true
+                }
+            }
+        }
+        .sheet(item: $chooser) { req in
+            AccountChooserSheet(product: req.product, action: req.action, accounts: store.accounts, store: store) { ids in
+                apply(req.action, product: req.product, accountIDs: ids)
             }
         }
     }
 
-    private func load(reset: Bool) async {
-        if loading || loadingMore { return }
-        if reset { loading = true; page = 1; errorText = "" } else { loadingMore = true }
-        do {
-            let result = try await DXAPI.fetchUpcoming(pageNo: reset ? 1 : page + 1, pageSize: 20)
-            if let offset = result.offsetMs { DXClock.shared.forceUpdate(offset) }
-            if reset {
-                items = result.items
-                page = 1
-            } else {
-                let existing = Set(items.map { $0.tId })
-                items.append(contentsOf: result.items.filter { !existing.contains($0.tId) })
-                page += 1
+    // MARK: - 顶部搜索与筛选
+
+    private var searchBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.textHint)
+                TextField("搜索全部商品，如：抽纸、毛巾", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled(true)
+                    .autocapitalization(.none)
+                    .onSubmit {
+                        searchFocused = false
+                        Task { await load(reset: true) }
+                    }
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                        searchFocused = false
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(AppTheme.textHint)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            total = result.total
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(AppTheme.inputBG)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(AppTheme.inputStroke, lineWidth: 1)
+            }
+
+            Button("搜索") {
+                searchFocused = false
+                Task { await load(reset: true) }
+            }
+            .buttonStyle(DXPrimaryButton(compact: true))
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .background(AppTheme.card)
+    }
+
+    private var filterBar: some View {
+        VStack(spacing: 6) {
+            Picker("筛选", selection: $filter) {
+                ForEach(ProductFilter.allCases) { f in
+                    Text(f.title).tag(f)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 14)
+
+            HStack(spacing: 8) {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                Button("刷新") { Task { await load(reset: true) } }
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.brand)
+            }
+            .padding(.horizontal, 14)
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .background(AppTheme.card)
+    }
+
+    // MARK: - 数据加载
+
+    private func load(reset: Bool) async {
+        if loading || loadingMore {
+            if reset { needsReload = true }
+            return
+        }
+        if reset {
+            loading = true
+            page = 1
+            errorText = ""
+            exhausted = false
+        } else {
+            loadingMore = true
+        }
+        let kw = trimmedQuery
+        let currentFilter = filter
+        let nextPage = reset ? 1 : page + 1
+        let now = store.nowServerMs
+        do {
+            if currentFilter == .all {
+                // 「全部」= 进行中 + 即将开始合并去重（站点 status=0 的默认列表并不完整）
+                async let ongoingReq = DXAPI.fetchProducts(status: 1, keywords: kw, pageNo: nextPage, pageSize: 20)
+                async let upcomingReq = DXAPI.fetchProducts(status: 2, keywords: kw, pageNo: nextPage, pageSize: 20)
+                let ongoingPage = try await ongoingReq
+                let upcomingPage = try await upcomingReq
+                if let offset = ongoingPage.offsetMs ?? upcomingPage.offsetMs {
+                    DXClock.shared.forceUpdate(offset)
+                }
+                var merged = ongoingPage.items + upcomingPage.items
+                var seen = Set<String>()
+                merged = merged.filter { seen.insert($0.tId).inserted }
+                merged.sort { lhs, rhs in
+                    let lFuture = lhs.startAtMs > now
+                    let rFuture = rhs.startAtMs > now
+                    if lFuture != rFuture { return lFuture }
+                    if lhs.startAtMs != rhs.startAtMs {
+                        return lFuture ? lhs.startAtMs < rhs.startAtMs : lhs.startAtMs > rhs.startAtMs
+                    }
+                    return lhs.tId < rhs.tId
+                }
+                let newTotal = ongoingPage.total + upcomingPage.total
+                if reset {
+                    items = merged
+                    page = 1
+                    if merged.isEmpty { exhausted = true }
+                } else {
+                    let existing = Set(items.map { $0.tId })
+                    let added = merged.filter { !existing.contains($0.tId) }
+                    items.append(contentsOf: added)
+                    page += 1
+                    if added.isEmpty { exhausted = true }
+                }
+                total = max(newTotal, items.count)
+            } else {
+                let status = currentFilter == .ongoing ? 1 : 2
+                let result = try await DXAPI.fetchProducts(status: status, keywords: kw, pageNo: nextPage, pageSize: 20)
+                if let offset = result.offsetMs { DXClock.shared.forceUpdate(offset) }
+                if reset {
+                    items = result.items
+                    page = 1
+                    if result.items.isEmpty { exhausted = true }
+                } else {
+                    let existing = Set(items.map { $0.tId })
+                    let added = result.items.filter { !existing.contains($0.tId) }
+                    items.append(contentsOf: added)
+                    page += 1
+                    if added.isEmpty || result.items.isEmpty { exhausted = true }
+                }
+                total = result.total
+            }
             Task { await fillStocks(reset: reset) }
         } catch {
-            errorText = error.localizedDescription
+            if reset {
+                errorText = error.localizedDescription
+            } else {
+                exhausted = true
+                showToast("加载更多失败：\(error.localizedDescription)")
+            }
         }
         loading = false
         loadingMore = false
+        if needsReload {
+            needsReload = false
+            await load(reset: true)
+        }
     }
 
     private func fillStocks(reset: Bool) async {
-        let snapshot = Array(items.prefix(reset ? 12 : 8))
+        let snapshot: [Product] = reset ? Array(items.prefix(10)) : Array(items.suffix(8))
         for item in snapshot {
             var p = item
             if await DXAPI.fillStock(&p) {
@@ -152,27 +366,76 @@ struct ProductListView: View {
         return "已定时 \(matched.count) 个"
     }
 
-    private func choose(_ product: Product) {
-        guard product.isRemain && product.remainCount != 0 else {
-            showToast("该商品库存已抢完，无法定时")
-            return
-        }
-        guard product.startAtMs > store.nowServerMs else {
-            showToast("该商品已过开抢时间，请刷新列表选择其它商品")
-            return
-        }
+    // MARK: - 操作
+
+    private func act(_ action: ProductAction, on product: Product) {
         if let id = targetAccountID {
-            guard store.account(id) != nil else { return }
-            if !store.account(id)!.hasSession {
-                showToast("该账号尚未登录，请先返回主界面点击「登录」")
+            guard let acc = store.account(id) else { return }
+            guard acc.hasSession else {
+                showToast("该账号尚未登录，请先返回首页点击「登陆」")
                 return
             }
-            DXScheduler.shared.schedule(accountID: id, product: product)
-            onScheduled()
-            showToast("已定时：\(DXConfig.formatProductStart(product.startAtMs)) 开抢（提前 3 秒）")
+            guard !acc.state.isActive else {
+                showToast("该账号正在任务中，请先停止后再操作")
+                return
+            }
+            if action == .schedule, !canSchedule(product) {
+                return
+            }
+            apply(action, product: product, accountIDs: [id])
             return
         }
-        chooserProduct = product
+        chooser = ChooserRequest(product: product, action: action)
+    }
+
+    private func canSchedule(_ product: Product) -> Bool {
+        if !product.isRemain || product.remainCount == 0 {
+            showToast("该商品库存已抢完，无法定时")
+            return false
+        }
+        guard product.startAtMs > 0 else {
+            showToast("该商品缺少开抢时间，请直接点「抢购」")
+            return false
+        }
+        guard product.startAtMs > store.nowServerMs + 500 else {
+            showToast("该商品已开抢或即将开始，请直接点「抢购」")
+            return false
+        }
+        return true
+    }
+
+    private func apply(_ action: ProductAction, product: Product, accountIDs: [UUID]) {
+        switch action {
+        case .runNow:
+            var okCount = 0
+            for id in accountIDs {
+                guard var acc = store.account(id), acc.hasSession, !acc.state.isActive else { continue }
+                acc.productId = product.tId
+                acc.productTitle = product.title
+                acc.productStartAt = product.startAtMs
+                store.updateAccount(acc)
+                DXScheduler.shared.runNow(accountID: id)
+                okCount += 1
+            }
+            if okCount > 0 {
+                showToast("已开始抢购：\(product.title)（\(okCount) 个账号）")
+            } else {
+                showToast("没有可用的已登录账号（未登录或正在任务中）")
+            }
+        case .schedule:
+            guard canSchedule(product) else { return }
+            var okCount = 0
+            for id in accountIDs where store.account(id)?.hasSession == true && store.account(id)?.state.isActive == false {
+                DXScheduler.shared.schedule(accountID: id, product: product)
+                okCount += 1
+            }
+            if okCount > 0 {
+                onScheduled()
+                showToast("已定时：\(DXConfig.formatProductStart(product.startAtMs)) 开抢（提前 3 秒，\(okCount) 个账号）")
+            } else {
+                showToast("没有可用的已登录账号（未登录或正在任务中）")
+            }
+        }
     }
 
     private func showToast(_ text: String) {
@@ -184,11 +447,14 @@ struct ProductListView: View {
     }
 }
 
+// MARK: - 商品行
+
 private struct ProductRow: View {
     let product: Product
     let nowServerMs: Int64
     let scheduledText: String?
-    let onTap: () -> Void
+    let onRun: () -> Void
+    let onSchedule: () -> Void
 
     private var stockText: String {
         if !product.isRemain || product.remainCount == 0 { return "已抢完" }
@@ -200,6 +466,7 @@ private struct ProductRow: View {
     }
 
     private var startText: String {
+        if product.startAtMs <= 0 { return "开抢时间待定" }
         let left = product.startAtMs - nowServerMs
         let day = DXConfig.formatProductStart(product.startAtMs)
         if left <= 0 { return "\(day) 已开抢" }
@@ -207,19 +474,33 @@ private struct ProductRow: View {
         return "\(day) 开抢 · 还有 \(DXConfig.countdown(left))"
     }
 
+    private var phaseColor: Color {
+        product.isOngoing ? AppTheme.state("success") : AppTheme.state("info")
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 9) {
             RemoteImageView(url: product.imageURL)
-                .frame(width: 72, height: 72)
+                .frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(product.title)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(2)
-                Text(stockText)
-                    .font(.caption)
-                    .foregroundStyle((!product.isRemain || product.remainCount == 0) ? AppTheme.state("error") : AppTheme.textSecondary)
+                HStack(spacing: 5) {
+                    Text(product.phaseText)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(phaseColor)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(phaseColor.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                    Text(stockText)
+                        .font(.caption)
+                        .foregroundStyle((!product.isRemain || product.remainCount == 0) ? AppTheme.state("error") : AppTheme.textSecondary)
+                        .lineLimit(1)
+                }
                 if product.price > 0 {
                     Text(String(format: "原价 ¥%.2f", product.price))
                         .font(.caption2)
@@ -227,43 +508,69 @@ private struct ProductRow: View {
                 }
                 Text(startText)
                     .font(.caption)
-                    .foregroundStyle(AppTheme.state("info"))
+                    .foregroundStyle(product.startAtMs > 0 && product.startAtMs > nowServerMs ? AppTheme.state("info") : AppTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 if let scheduledText = scheduledText {
                     Text(scheduledText)
                         .font(.caption2)
                         .foregroundStyle(AppTheme.brand)
+                        .lineLimit(1)
                 }
             }
             Spacer(minLength: 2)
-            Button("定时") { onTap() }
-                .buttonStyle(DXOutlineButton())
-                .frame(width: 56)
+            VStack(spacing: 6) {
+                Button("抢购") { onRun() }
+                    .buttonStyle(DXPrimaryButton(compact: true))
+                Button("定时") { onSchedule() }
+                    .buttonStyle(DXOutlineButton(compact: true))
+            }
         }
-        .padding(12)
+        .padding(11)
         .background(AppTheme.card)
         .clipShape(RoundedRectangle(cornerRadius: 14))
-        .contentShape(Rectangle())
-        .onTapGesture { onTap() }
     }
 }
 
+// MARK: - 选择账号
+
 private struct AccountChooserSheet: View {
     let product: Product
+    let action: ProductAction
     let accounts: [Account]
     let store: DXStore
     let onPick: ([UUID]) -> Void
     @Environment(\.dismiss) private var dismiss
 
+    private var eligible: [Account] {
+        accounts.filter { $0.hasSession && !$0.state.isActive }
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                let logged = accounts.filter { $0.hasSession }
-                if logged.count > 1 {
-                    Button("全部已登录账号一起定时（\(logged.count) 个）") {
-                        onPick(logged.map { $0.id })
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(product.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .lineLimit(2)
+                        let timeText = product.startAtMs > 0 ? "\(DXConfig.formatProductStart(product.startAtMs)) 开抢" : "开抢时间待定"
+                        Text("\(product.phaseText) · \(timeText) · 操作：\(action.title)")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+                if eligible.count > 1 {
+                    Button("全部已登录账号一起\(action.verb)（\(eligible.count) 个）") {
+                        onPick(eligible.map { $0.id })
                         dismiss()
                     }
                     .foregroundStyle(AppTheme.brand)
+                }
+                if accounts.isEmpty {
+                    Text("暂无账号，请先回首页添加账号")
+                        .foregroundStyle(AppTheme.textSecondary)
                 }
                 ForEach(accounts) { acc in
                     Button {
@@ -272,6 +579,7 @@ private struct AccountChooserSheet: View {
                     } label: {
                         HStack {
                             Text(store.displayName(acc))
+                                .foregroundStyle(AppTheme.textPrimary)
                             Spacer()
                             Text(acc.state.isActive ? "任务中" : (acc.hasSession ? "已登录" : "未登录"))
                                 .font(.caption)
@@ -279,10 +587,10 @@ private struct AccountChooserSheet: View {
                                                  : (acc.hasSession ? AppTheme.state("success") : AppTheme.textHint))
                         }
                     }
-                    .disabled(acc.state.isActive)
+                    .disabled(!acc.hasSession || acc.state.isActive)
                 }
             }
-            .navigationTitle("选择要定时的账号")
+            .navigationTitle("选择账号 · \(action.title)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }

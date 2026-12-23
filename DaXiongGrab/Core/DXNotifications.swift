@@ -5,6 +5,8 @@ extension Notification.Name {
     static let dxOpenTaskCenter = Notification.Name("dxOpenTaskCenter")
     /// 抢购结果的应用内弹窗（系统通知未授权时也能看到结果）
     static let dxResultNotice = Notification.Name("dxResultNotice")
+    /// 点击关键词提醒通知 → 切到「设置」标签
+    static let dxOpenAlerts = Notification.Name("dxOpenAlerts")
 }
 
 struct DXResultNotice: Identifiable {
@@ -15,7 +17,9 @@ struct DXResultNotice: Identifiable {
     let isSuccess: Bool
 }
 
-/// 本地通知：定时兜底提醒（即使进程被系统杀掉也能到点提醒）+ 抢购结果通知。
+/// 本地通知：定时兜底提醒（即使进程被系统杀掉也能到点提醒）+ 抢购结果通知 + 关键词提醒。
+/// 所有通知都附带打包进来的小熊图标作为附件（`dx_notify_icon.png`），
+/// 即便系统缓存了旧的应用图标，通知里也能看到新的卡通熊图标。
 @MainActor
 final class DXNotifications {
     static let shared = DXNotifications()
@@ -44,9 +48,16 @@ final class DXNotifications {
         let fireDate = DXClock.shared.localDate(fromServerMs: job.targetServerAt)
         let interval = fireDate.timeIntervalSinceNow
         guard interval > 1 else { return }
+        var tmpIcon: URL?
+        if let (attachment, tmp) = makeBundledIconAttachment() {
+            content.attachments = [attachment]
+            tmpIcon = tmp
+        }
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
         let req = UNNotificationRequest(identifier: backupID(job.accountID), content: content, trigger: trigger)
-        center.add(req) { _ in }
+        center.add(req) { _ in
+            if let tmpIcon = tmpIcon { try? FileManager.default.removeItem(at: tmpIcon) }
+        }
     }
 
     func cancelBackup(accountID: UUID) {
@@ -88,17 +99,27 @@ final class DXNotifications {
             body = msg
         }
 
+        let isSuccessResult: Bool
+        if case .success = result { isSuccessResult = true } else { isSuccessResult = false }
+
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
         content.userInfo = ["accountID": accountID.uuidString, "kind": "result"]
-        if case .success = result {
+        if isSuccessResult {
             content.interruptionLevel = .timeSensitive
+        }
+        // 默认带上小熊图标；若有商品图，下面 attachImage 会用商品图替换附件
+        var tmpIcon: URL?
+        if let (attachment, tmp) = makeBundledIconAttachment() {
+            content.attachments = [attachment]
+            tmpIcon = tmp
         }
         let identifier = "result-\(UUID().uuidString)"
         let req = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         center.add(req) { [weak self] error in
+            if let tmpIcon = tmpIcon { try? FileManager.default.removeItem(at: tmpIcon) }
             if error != nil {
                 Task { @MainActor in self?.requestAuthorization() }
             }
@@ -111,14 +132,75 @@ final class DXNotifications {
         default: showInAppAlert = false
         }
         if showInAppAlert {
-            let notice = DXResultNotice(accountID: accountID, title: title, body: body,
-                                        isSuccess: { if case .success = result { return true }; return false }())
+            let notice = DXResultNotice(accountID: accountID, title: title, body: body, isSuccess: isSuccessResult)
             NotificationCenter.default.post(name: .dxResultNotice, object: notice)
         }
 
-        if !imageURL.isEmpty, let url = URL(string: imageURL) {
+        var fullImage = imageURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !fullImage.isEmpty && !fullImage.hasPrefix("http") {
+            fullImage = DXConfig.baseURL + (fullImage.hasPrefix("/") ? "" : "/") + fullImage
+        }
+        if !fullImage.isEmpty, let url = URL(string: fullImage) {
             attachImage(url, to: identifier, title: title, body: body,
-                        accountID: accountID.uuidString, timeSensitive: { if case .success = result { return true }; return false }())
+                        accountID: accountID.uuidString, timeSensitive: isSuccessResult)
+        }
+    }
+
+    // MARK: - 关键词提醒
+
+    /// 关键词命中的「即将开始」商品：本地通知（附小熊图标）
+    func notifyKeywordMatches(_ matches: [DXAlertMatch], totalMatched: Int, keywords: [String]) {
+        guard let first = matches.first else { return }
+        let content = UNMutableNotificationContent()
+        if matches.count == 1 {
+            content.title = "关键词提醒 · \(first.title)"
+        } else {
+            content.title = "关键词提醒 · \(totalMatched) 个商品即将开始"
+        }
+        var lines: [String] = []
+        for m in matches.prefix(5) {
+            let time = m.startAtMs > 0 ? "\(DXConfig.formatProductStart(m.startAtMs)) 开抢" : "开抢时间待定"
+            lines.append("• \(m.title)（\(time)）")
+        }
+        if matches.count > 5 {
+            lines.append("…共 \(totalMatched) 个，关键词：\(keywords.joined(separator: "、"))")
+        }
+        content.body = lines.joined(separator: "\n")
+        content.sound = .default
+        content.threadIdentifier = "dx-keyword"
+        content.interruptionLevel = .timeSensitive
+        content.userInfo = ["kind": "keyword"]
+
+        var tmpIcon: URL?
+        if let (attachment, tmp) = makeBundledIconAttachment() {
+            content.attachments = [attachment]
+            tmpIcon = tmp
+        }
+        let suffix = UUID().uuidString.prefix(6)
+        let identifier = "keyword-\(Int(Date().timeIntervalSince1970))-\(suffix)"
+        let req = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        center.add(req) { [weak self] error in
+            if let tmpIcon = tmpIcon { try? FileManager.default.removeItem(at: tmpIcon) }
+            if error != nil {
+                Task { @MainActor in self?.requestAuthorization() }
+            }
+        }
+    }
+
+    // MARK: - 附件
+
+    /// 把打包进来的小熊图标复制到临时目录并包装成通知附件（系统添加通知时会移动该文件，不能直接引用 Bundle 内路径）
+    private func makeBundledIconAttachment() -> (UNNotificationAttachment, URL)? {
+        guard let src = Bundle.main.url(forResource: "dx_notify_icon", withExtension: "png") else { return nil }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dx_notify_icon_\(UUID().uuidString).png")
+        do {
+            try FileManager.default.copyItem(at: src, to: tmp)
+            let attachment = try UNNotificationAttachment(identifier: "dx-icon", url: tmp, options: nil)
+            return (attachment, tmp)
+        } catch {
+            try? FileManager.default.removeItem(at: tmp)
+            return nil
         }
     }
 
@@ -162,8 +244,10 @@ final class DXNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        if let id = response.notification.request.content.userInfo["accountID"] as? String,
-           let uuid = UUID(uuidString: id) {
+        let info = response.notification.request.content.userInfo
+        if (info["kind"] as? String) == "keyword" {
+            NotificationCenter.default.post(name: .dxOpenAlerts, object: nil)
+        } else if let id = info["accountID"] as? String, let uuid = UUID(uuidString: id) {
             NotificationCenter.default.post(name: .dxOpenTaskCenter, object: uuid)
         }
         completionHandler()

@@ -22,6 +22,7 @@ final class DXScheduler {
         DXNotifications.shared.requestAuthorization()
         restoreJobs()
         syncKeepAlive()
+        DXKeywordAlerts.shared.bootstrap()
     }
 
     // MARK: - 启动恢复
@@ -385,9 +386,12 @@ final class DXScheduler {
     }
 
     func syncKeepAlive() {
-        // 保活始终跟随「有定时任务或正在抢购」，不依赖历史版本保存的开关值，避免旧数据把它关掉
+        // 保活始终跟随「有定时任务 / 正在抢购 / 关键词提醒开启且有关键词」，
+        // 不依赖历史版本保存的开关值，避免旧数据把它关掉；关键词提醒要每半小时后台检测，也需要保活。
         DXStore.shared.keepAliveEnabled = true
-        let needed = !DXStore.shared.jobs.isEmpty || !runningAccountIDs.isEmpty
+        let alert = DXStore.shared.alertSettings
+        let alertNeeded = alert.enabled && !alert.cleanedKeywords.isEmpty
+        let needed = !DXStore.shared.jobs.isEmpty || !runningAccountIDs.isEmpty || alertNeeded
         if needed {
             if !keepAliveActive { DXKeepAlive.shared.start(); keepAliveActive = true }
         } else {

@@ -114,6 +114,10 @@ struct Product: Codable, Identifiable, Equatable {
         if imgUrl.hasPrefix("http") { return URL(string: imgUrl) }
         return URL(string: DXConfig.baseURL + (imgUrl.hasPrefix("/") ? "" : "/") + imgUrl)
     }
+
+    /// sell_type 1 = 进行中，2 = 即将开始（预告）
+    var isOngoing: Bool { sellType == 1 }
+    var phaseText: String { isOngoing ? "进行中" : "即将开始" }
 }
 
 struct LogLine: Codable, Identifiable, Equatable {
@@ -128,6 +132,51 @@ struct LogLine: Codable, Identifiable, Equatable {
         self.text = text
         self.stamp = stamp
     }
+}
+
+/// 关键词提醒配置（随 dx_state.json 一起持久化）
+struct DXAlertSettings: Codable, Equatable {
+    /// 是否开启关键词提醒
+    var enabled: Bool = true
+    /// 用户添加的多个关键词（标题包含任意一个即命中）
+    var keywords: [String] = []
+    /// PushPlus 推送加 token（留空则只发本地通知）
+    var pushplusToken: String = ""
+    /// 上次检测时间（服务器毫秒）
+    var lastCheckAt: Int64 = 0
+    /// 上次检测结果摘要
+    var lastCheckSummary: String = ""
+    /// 上次 PushPlus 推送时间与结果
+    var lastPushAt: Int64 = 0
+    var lastPushResult: String = ""
+    /// 上次检测命中的商品（界面展示）
+    var lastMatches: [DXAlertMatch] = []
+    /// 已经提醒过的商品 tId，避免每半小时重复推送同一商品
+    var notifiedIds: [String] = []
+
+    /// 去掉空白、去重（不区分大小写）后的关键词
+    var cleanedKeywords: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for raw in keywords {
+            let k = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !k.isEmpty else { continue }
+            let lower = k.lowercased()
+            if seen.contains(lower) { continue }
+            seen.insert(lower)
+            out.append(k)
+        }
+        return out
+    }
+}
+
+/// 一条关键词命中的即将开始商品
+struct DXAlertMatch: Codable, Equatable, Identifiable {
+    var tId: String
+    var title: String
+    var startAtMs: Int64
+    var keyword: String
+    var id: String { tId }
 }
 
 enum GrabResult: Equatable {
