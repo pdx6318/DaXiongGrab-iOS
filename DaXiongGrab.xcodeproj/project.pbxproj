@@ -26,6 +26,9 @@
 		B10000000000000000000011 /* ProductListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* ProductListView.swift */; };
 		B10000000000000000000012 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* ContentView.swift */; };
 		B10000000000000000000013 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013 /* Assets.xcassets */; };
+		B10000000000000000000015 /* DXAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* DXAlerts.swift */; };
+		B10000000000000000000016 /* KeywordAlertView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* KeywordAlertView.swift */; };
+		B10000000000000000000017 /* dx_notify_icon.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* dx_notify_icon.png */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -49,6 +52,9 @@
 		A10000000000000000000012 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		A10000000000000000000013 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A10000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000015 /* DXAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXAlerts.swift; sourceTree = "<group>"; };
+		A10000000000000000000016 /* KeywordAlertView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeywordAlertView.swift; sourceTree = "<group>"; };
+		A10000000000000000000017 /* dx_notify_icon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = dx_notify_icon.png; sourceTree = "<group>"; };
 		A10000000000000000000020 /* DaXiongGrab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DaXiongGrab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -78,6 +84,7 @@
 				A10000000000000000000001 /* AppDelegate.swift */,
 				C10000000000000000000003 /* Core */,
 				C10000000000000000000004 /* UI */,
+				C10000000000000000000007 /* Resources */,
 				A10000000000000000000013 /* Assets.xcassets */,
 				A10000000000000000000014 /* Info.plist */,
 			);
@@ -97,6 +104,7 @@
 				A1000000000000000000000A /* DXKeepAlive.swift */,
 				A1000000000000000000000B /* DXNotifications.swift */,
 				A1000000000000000000000C /* DXScheduler.swift */,
+				A10000000000000000000015 /* DXAlerts.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -110,8 +118,17 @@
 				A1000000000000000000000F /* LoginSheet.swift */,
 				A10000000000000000000010 /* H5CenterView.swift */,
 				A10000000000000000000011 /* ProductListView.swift */,
+				A10000000000000000000016 /* KeywordAlertView.swift */,
 			);
 			path = UI;
+			sourceTree = "<group>";
+		};
+		C10000000000000000000007 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000017 /* dx_notify_icon.png */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		C10000000000000000000006 /* Products */ = {
@@ -181,6 +198,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B10000000000000000000013 /* Assets.xcassets in Resources */,
+				B10000000000000000000017 /* dx_notify_icon.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -209,6 +227,8 @@
 				B1000000000000000000000F /* LoginSheet.swift in Sources */,
 				B10000000000000000000010 /* H5CenterView.swift in Sources */,
 				B10000000000000000000011 /* ProductListView.swift in Sources */,
+				B10000000000000000000015 /* DXAlerts.swift in Sources */,
+				B10000000000000000000016 /* KeywordAlertView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
