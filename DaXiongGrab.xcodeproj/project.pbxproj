@@ -42,6 +42,13 @@
 		B10000000000000000000034 /* SLSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* SLSearchView.swift */; };
 		B10000000000000000000035 /* SLPendingWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000035 /* SLPendingWebView.swift */; };
 		B10000000000000000000036 /* SLSeckillListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* SLSeckillListView.swift */; };
+		B10000000000000000000037 /* LicenseConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000037 /* LicenseConfig.swift */; };
+		B10000000000000000000038 /* LicenseStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* LicenseStore.swift */; };
+		B10000000000000000000039 /* AuthCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000039 /* AuthCard.swift */; };
+		B1000000000000000000003A /* LicenseAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003A /* LicenseAPI.swift */; };
+		B1000000000000000000003B /* LicenseReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003B /* LicenseReporter.swift */; };
+		B1000000000000000000003C /* LicenseManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003C /* LicenseManager.swift */; };
+		B1000000000000000000003D /* LicenseGateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003D /* LicenseGateView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -82,6 +89,13 @@
 		A10000000000000000000034 /* SLSearchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLSearchView.swift; sourceTree = "<group>"; };
 		A10000000000000000000035 /* SLPendingWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLPendingWebView.swift; sourceTree = "<group>"; };
 		A10000000000000000000036 /* SLSeckillListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SLSeckillListView.swift; sourceTree = "<group>"; };
+		A10000000000000000000037 /* LicenseConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseConfig.swift; sourceTree = "<group>"; };
+		A10000000000000000000038 /* LicenseStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseStore.swift; sourceTree = "<group>"; };
+		A10000000000000000000039 /* AuthCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthCard.swift; sourceTree = "<group>"; };
+		A1000000000000000000003A /* LicenseAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseAPI.swift; sourceTree = "<group>"; };
+		A1000000000000000000003B /* LicenseReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseReporter.swift; sourceTree = "<group>"; };
+		A1000000000000000000003C /* LicenseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseManager.swift; sourceTree = "<group>"; };
+		A1000000000000000000003D /* LicenseGateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseGateView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -137,6 +151,12 @@
 				A1000000000000000000001B /* SLAPI.swift */,
 				A1000000000000000000001C /* SLNotifications.swift */,
 				A1000000000000000000001D /* SLScheduler.swift */,
+				A10000000000000000000037 /* LicenseConfig.swift */,
+				A10000000000000000000038 /* LicenseStore.swift */,
+				A10000000000000000000039 /* AuthCard.swift */,
+				A1000000000000000000003A /* LicenseAPI.swift */,
+				A1000000000000000000003B /* LicenseReporter.swift */,
+				A1000000000000000000003C /* LicenseManager.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -158,6 +178,7 @@
 				A10000000000000000000034 /* SLSearchView.swift */,
 				A10000000000000000000035 /* SLPendingWebView.swift */,
 				A10000000000000000000036 /* SLSeckillListView.swift */,
+				A1000000000000000000003D /* LicenseGateView.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -281,6 +302,13 @@
 				B10000000000000000000034 /* SLSearchView.swift in Sources */,
 				B10000000000000000000035 /* SLPendingWebView.swift in Sources */,
 				B10000000000000000000036 /* SLSeckillListView.swift in Sources */,
+				B10000000000000000000037 /* LicenseConfig.swift in Sources */,
+				B10000000000000000000038 /* LicenseStore.swift in Sources */,
+				B10000000000000000000039 /* AuthCard.swift in Sources */,
+				B1000000000000000000003A /* LicenseAPI.swift in Sources */,
+				B1000000000000000000003B /* LicenseReporter.swift in Sources */,
+				B1000000000000000000003C /* LicenseManager.swift in Sources */,
+				B1000000000000000000003D /* LicenseGateView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

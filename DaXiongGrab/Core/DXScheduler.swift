@@ -38,6 +38,53 @@ final class DXScheduler {
         SLScheduler.shared.bootstrap()
     }
 
+    /// 授权失效（到期 / 停用 / 作废）时由授权闸门调用：停止全部定时等待与抢购引擎，清空定时任务
+    func cancelAllForLicenseLock() {
+        let nowWaiting = Array(waitTasks.keys)
+        for id in nowWaiting {
+            waitTasks[id]?.cancel()
+            waitTasks.removeValue(forKey: id)
+            DXNotifications.shared.cancelBackup(accountID: id)
+        }
+        let engines = Array(engineTasks.keys)
+        for id in engines {
+            engineTasks[id]?.cancel()
+            engineTasks.removeValue(forKey: id)
+            DXGrabEngine.cancel(accountID: id)
+        }
+        for id in Array(runningAccountIDs) where !engines.contains(id) {
+            DXGrabEngine.cancel(accountID: id)
+        }
+        var touched = false
+        for job in DXStore.shared.jobs {
+            DXStore.shared.removeJob(job.accountID)
+            if var acc = DXStore.shared.account(job.accountID),
+               acc.state == .scheduled || acc.state == .waiting || acc.state == .running {
+                acc.state = .stopped
+                acc.targetServerAt = 0
+                DXStore.shared.updateAccount(acc)
+            }
+            touched = true
+        }
+        for id in Array(runningAccountIDs) {
+            if var acc = DXStore.shared.account(id), acc.state == .running {
+                acc.state = .stopped
+                acc.targetServerAt = 0
+                DXStore.shared.updateAccount(acc)
+                touched = true
+            }
+        }
+        runningAccountIDs.removeAll()
+        waitingAccountIDs.removeAll()
+        // 允许重新激活后再次 bootstrap 恢复保活等
+        bootstrapped = false
+        if touched {
+            DXStore.shared.log("系统", "⛔ 授权已失效，已停止全部定时与抢购任务")
+            DXStore.shared.save()
+        }
+        syncKeepAlive()
+    }
+
     // MARK: - 启动恢复
 
     private func restoreJobs() {

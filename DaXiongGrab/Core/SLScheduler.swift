@@ -46,6 +46,39 @@ final class SLScheduler {
         DXScheduler.shared.syncKeepAlive()
     }
 
+    /// 授权失效（到期 / 停用 / 作废）时由授权闸门调用：停止全部 0 元抢购预约、试用定时与待提交订单巡检
+    func cancelAllForLicenseLock() {
+        let store = SLStore.shared
+        var touched = false
+        for (id, task) in grabWaitTasks {
+            task.cancel()
+            SLNotifications.shared.cancelGrabBackup(activityId: id)
+        }
+        grabWaitTasks.removeAll()
+        waitingGrabIDs.removeAll()
+        for task in store.grabTasks {
+            SLNotifications.shared.cancelGrabBackup(activityId: task.activityId)
+            store.removeGrabTask(task.activityId)
+            touched = true
+        }
+        for (_, task) in trialWaitTasks {
+            task.cancel()
+        }
+        trialWaitTasks.removeAll()
+        for job in store.trialJobs {
+            store.removeTrialJob(job.activityId)
+            touched = true
+        }
+        orderCheckTask?.cancel()
+        orderCheckTask = nil
+        // 允许重新激活后再次 bootstrap
+        bootstrapped = false
+        if touched {
+            store.log("系统", "⛔ 授权已失效，已停止全部石榴抢购 / 试用定时任务")
+        }
+        syncKeepAlive()
+    }
+
     private func restoreGrabTasks() {
         let store = SLStore.shared
         let now = DXClock.nowServerMs()

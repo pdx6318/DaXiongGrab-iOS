@@ -14,6 +14,8 @@ struct KeywordAlertView: View {
     @State private var introExpanded = false
     @State private var autoExpanded = false
     @State private var keywordsExpanded = true
+    @State private var license = LicenseManager.shared
+    @State private var showRenewSheet = false
 
     private var keywords: [String] { store.alertSettings.cleanedKeywords }
     private var token: String { store.alertSettings.pushplusToken }
@@ -51,6 +53,7 @@ struct KeywordAlertView: View {
                     keywordsCard
                     autoScheduleCard
                     pushplusCard
+                    licenseCard
                     statusCard
                     systemLogCard
                 }
@@ -64,6 +67,97 @@ struct KeywordAlertView: View {
                     alerts.restart()
                 }
             }
+        }
+    }
+
+    // MARK: - 授权信息
+
+    private func licenseBadge(_ st: LicenseStatus) -> String {
+        if st.isActive { return st.freeAccess ? "限时免费" : "已激活" }
+        switch st.state {
+        case .expired: return "已到期"
+        case .revoked: return "已停用"
+        default: return "未激活"
+        }
+    }
+
+    private func licenseBadgeColor(_ st: LicenseStatus) -> Color {
+        if st.isActive { return AppTheme.state("success") }
+        switch st.state {
+        case .expired: return AppTheme.state("warn")
+        case .revoked: return AppTheme.state("error")
+        default: return AppTheme.textSecondary
+        }
+    }
+
+    private var licenseCard: some View {
+        let st = license.status
+        let paidActive = st.isActive && !st.freeAccess
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "key.fill")
+                    .foregroundStyle(AppTheme.brand)
+                Text("授权信息")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Text(licenseBadge(st))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(licenseBadgeColor(st))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(licenseBadgeColor(st).opacity(0.12))
+                    .clipShape(Capsule())
+            }
+            Text(license.summaryLine)
+                .font(.footnote)
+                .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if paidActive {
+                Text("类型：\(LicenseManager.cardTypeName(st.minutes))\(st.cardId.isEmpty ? "" : " · 卡密 \(st.cardId)")")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                if st.offline {
+                    Text("当前为离线激活，联网后会自动同步校验。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textHint)
+                }
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "iphone")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textHint)
+                Text("设备码 \(st.deviceCode)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(AppTheme.textSecondary)
+                Spacer()
+                Button("复制") {
+                    UIPasteboard.general.string = st.deviceCode
+                    store.logSystem("授权", "已复制设备码：\(st.deviceCode)")
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppTheme.brand)
+            }
+            Button {
+                showRenewSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "ticket.fill")
+                    Text(paidActive ? "输入卡密 / 续期" : "输入卡密激活")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 40)
+                .background(AppTheme.brand)
+                .clipShape(RoundedRectangle(cornerRadius: 11))
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dxCard()
+        .sheet(isPresented: $showRenewSheet) {
+            LicenseRenewSheet()
         }
     }
 

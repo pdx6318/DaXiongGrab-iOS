@@ -251,7 +251,7 @@ struct SLHomeView: View {
                             Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(AppTheme.textHint)
-                            Text("账号（\(store.accounts.count)）")
+                            Text("已登陆账号（共\(store.accounts.count)个）")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.textPrimary)
                             Spacer(minLength: 4)
