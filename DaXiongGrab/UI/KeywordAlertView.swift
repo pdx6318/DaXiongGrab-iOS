@@ -16,6 +16,8 @@ struct KeywordAlertView: View {
     @State private var keywordsExpanded = true
     @State private var license = LicenseManager.shared
     @State private var showRenewSheet = false
+    @State private var statusExpanded = true
+    @State private var licenseExpanded = false
 
     private var keywords: [String] { store.alertSettings.cleanedKeywords }
     private var token: String { store.alertSettings.pushplusToken }
@@ -52,9 +54,9 @@ struct KeywordAlertView: View {
                     introCard
                     keywordsCard
                     autoScheduleCard
+                    statusCard
                     pushplusCard
                     licenseCard
-                    statusCard
                     systemLogCard
                 }
                 .padding()
@@ -94,65 +96,76 @@ struct KeywordAlertView: View {
         let st = license.status
         let paidActive = st.isActive && !st.freeAccess
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "key.fill")
-                    .foregroundStyle(AppTheme.brand)
-                Text("授权信息")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                Spacer()
-                Text(licenseBadge(st))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(licenseBadgeColor(st))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(licenseBadgeColor(st).opacity(0.12))
-                    .clipShape(Capsule())
-            }
-            Text(license.summaryLine)
-                .font(.footnote)
-                .foregroundStyle(AppTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if paidActive {
-                Text("类型：\(LicenseManager.cardTypeName(st.minutes))\(st.cardId.isEmpty ? "" : " · 卡密 \(st.cardId)")")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                if st.offline {
-                    Text("当前为离线激活，联网后会自动同步校验。")
-                        .font(.caption)
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { licenseExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "key.fill")
+                        .foregroundStyle(AppTheme.brand)
+                    Text("授权信息")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer()
+                    Text(licenseBadge(st))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(licenseBadgeColor(st))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(licenseBadgeColor(st).opacity(0.12))
+                        .clipShape(Capsule())
+                    Image(systemName: licenseExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(AppTheme.textHint)
                 }
-            }
-            HStack(spacing: 6) {
-                Image(systemName: "iphone")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textHint)
-                Text("设备码 \(st.deviceCode)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(AppTheme.textSecondary)
-                Spacer()
-                Button("复制") {
-                    UIPasteboard.general.string = st.deviceCode
-                    store.logSystem("授权", "已复制设备码：\(st.deviceCode)")
-                }
-                .font(.caption.weight(.medium))
-                .foregroundStyle(AppTheme.brand)
-            }
-            Button {
-                showRenewSheet = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "ticket.fill")
-                    Text(paidActive ? "输入卡密 / 续期" : "输入卡密激活")
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background(AppTheme.brand)
-                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if licenseExpanded {
+                Text(license.summaryLine)
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if paidActive {
+                    Text("类型：\(LicenseManager.cardTypeName(st.minutes))\(st.cardId.isEmpty ? "" : " · 卡密 \(st.cardId)")")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    if st.offline {
+                        Text("当前为离线激活，联网后会自动同步校验。")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textHint)
+                    }
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "iphone")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textHint)
+                    Text("设备码 \(st.deviceCode)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(AppTheme.textSecondary)
+                    Spacer()
+                    Button("复制") {
+                        UIPasteboard.general.string = st.deviceCode
+                        store.logSystem("授权", "已复制设备码：\(st.deviceCode)")
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppTheme.brand)
+                }
+                Button {
+                    showRenewSheet = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "ticket.fill")
+                        Text(paidActive ? "输入卡密 / 续期" : "输入卡密激活")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 40)
+                    .background(AppTheme.brand)
+                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                }
+                .buttonStyle(.plain)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .dxCard()
@@ -342,7 +355,7 @@ struct KeywordAlertView: View {
                 }
                 .tint(AppTheme.brand)
 
-                Text("关键词命中的商品会自动为下方勾选的账号定时：大熊按开抢前 3 秒定时；石榴 0 元抢购按整点偏移预约下一波，试用按开放时间自动申请。结果会发本机通知，并随关键词提醒一起推送到微信（需在上方 PushPlus 配置 token）。")
+                Text("关键词命中的商品会自动为下方勾选的账号定时：大熊按开抢前 3 秒定时；石榴 0 元抢购按整点偏移预约下一波，试用按开放时间自动申请。结果会发本机通知，并随关键词提醒一起推送到微信（需在 PushPlus 配置 token）。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -689,95 +702,106 @@ struct KeywordAlertView: View {
 
     private var statusCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("检测状态")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                Spacer()
-                if alerts.checking {
-                    HStack(spacing: 4) {
-                        ProgressView().controlSize(.small)
-                        Text("检测中…").font(.caption).foregroundStyle(AppTheme.textSecondary)
-                    }
-                }
-            }
-
-            if !enabled {
-                Text("关键词提醒已关闭，不会自动检测。")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-            } else if keywords.isEmpty {
-                Text("添加关键词后会自动开始检测。")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-            } else {
-                let left = alerts.nextCheckAt - store.nowServerMs
-                if alerts.nextCheckAt > 0 && left > 0 {
-                    Text("下次检测：\(DXConfig.formatDateTime(alerts.nextCheckAt)) · 还有 \(DXConfig.countdown(left))")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.state("info"))
-                } else {
-                    Text("等待开始检测…")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
-            }
-
-            if store.alertSettings.lastCheckAt > 0 {
-                Text("上次检测：\(DXConfig.formatDateTime(store.alertSettings.lastCheckAt))")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                if !store.alertSettings.lastCheckSummary.isEmpty {
-                    Text(store.alertSettings.lastCheckSummary)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
-            }
-
-            if !store.alertSettings.lastMatches.isEmpty {
-                Divider()
-                Text("上次命中 \(store.alertSettings.lastMatches.count) 个商品（大熊 / 石榴共用关键词）")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                ForEach(Array(store.alertSettings.lastMatches.prefix(10))) { m in
-                    HStack(alignment: .top, spacing: 6) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(m.title)
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.textPrimary)
-                                .lineLimit(2)
-                            Text("\(m.startAtMs > 0 ? DXConfig.formatProductStart(m.startAtMs) + " 开始" : "开始时间待定") · 命中「\(m.keyword)」")
-                                .font(.caption2)
-                                .foregroundStyle(AppTheme.textHint)
-                        }
-                        Spacer(minLength: 2)
-                    }
-                }
-            }
-
             Button {
-                Task { await alerts.performCheck(manual: true) }
+                withAnimation(.easeInOut(duration: 0.2)) { statusExpanded.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    if alerts.checking { ProgressView().tint(.white) }
-                    Text(alerts.checking ? "正在检测…" : "立即检测")
+                    Text("检测状态")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    if alerts.checking {
+                        ProgressView().controlSize(.small)
+                    }
+                    Spacer()
+                    if alerts.checking {
+                        Text("检测中…").font(.caption).foregroundStyle(AppTheme.textSecondary)
+                    }
+                    Image(systemName: statusExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.textHint)
                 }
-                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(DXPrimaryButton())
-            .disabled(alerts.checking)
+            .buttonStyle(.plain)
 
-            if !alerts.toast.isEmpty {
-                Text(alerts.toast)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
+            if statusExpanded {
+                if !enabled {
+                    Text("关键词提醒已关闭，不会自动检测。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                } else if keywords.isEmpty {
+                    Text("添加关键词后会自动开始检测。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                } else {
+                    let left = alerts.nextCheckAt - store.nowServerMs
+                    if alerts.nextCheckAt > 0 && left > 0 {
+                        Text("下次检测：\(DXConfig.formatDateTime(alerts.nextCheckAt)) · 还有 \(DXConfig.countdown(left))")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.state("info"))
+                    } else {
+                        Text("等待开始检测…")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+
+                if store.alertSettings.lastCheckAt > 0 {
+                    Text("上次检测：\(DXConfig.formatDateTime(store.alertSettings.lastCheckAt))")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    if !store.alertSettings.lastCheckSummary.isEmpty {
+                        Text(store.alertSettings.lastCheckSummary)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+
+                if !store.alertSettings.lastMatches.isEmpty {
+                    Divider()
+                    Text("上次命中 \(store.alertSettings.lastMatches.count) 个商品（大熊 / 石榴共用关键词）")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    ForEach(Array(store.alertSettings.lastMatches.prefix(10))) { m in
+                        HStack(alignment: .top, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(m.title)
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    .lineLimit(2)
+                                Text("\(m.startAtMs > 0 ? DXConfig.formatProductStart(m.startAtMs) + " 开始" : "开始时间待定") · 命中「\(m.keyword)」")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.textHint)
+                            }
+                            Spacer(minLength: 2)
+                        }
+                    }
+                }
+
+                Button {
+                    Task { await alerts.performCheck(manual: true) }
+                } label: {
+                    HStack(spacing: 6) {
+                        if alerts.checking { ProgressView().tint(.white) }
+                        Text(alerts.checking ? "正在检测…" : "立即检测")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(DXPrimaryButton())
+                .disabled(alerts.checking)
+
+                if !alerts.toast.isEmpty {
+                    Text(alerts.toast)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Text("提示：手动「立即检测」会把当前命中的商品重新通知一次（不受“已提醒过”限制），可用于测试通知和 PushPlus。")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            Text("提示：手动「立即检测」会把当前命中的商品重新通知一次（不受“已提醒过”限制），可用于测试通知和 PushPlus。")
-                .font(.caption2)
-                .foregroundStyle(AppTheme.textHint)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .dxCard()
     }
