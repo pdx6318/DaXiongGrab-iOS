@@ -10,6 +10,7 @@ struct KeywordAlertView: View {
     @State private var pushplusExpanded = false
     @State private var editingToken = false
     @State private var systemLogExpanded = true
+    @State private var introExpanded = false
 
     private var keywords: [String] { store.alertSettings.cleanedKeywords }
     private var token: String { store.alertSettings.pushplusToken }
@@ -72,11 +73,29 @@ struct KeywordAlertView: View {
                 Text("每半小时自动统计一次「即将开始」商品")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 2)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 2) {
+                        Text(introExpanded ? "收起" : "说明")
+                            .font(.caption.weight(.medium))
+                        Image(systemName: introExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(AppTheme.brand)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            Text("在每个整点和半点（00 分 / 30 分）扫描一次大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启后后台会保持运行以按时检测。")
-                .font(.caption)
-                .foregroundStyle(AppTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if introExpanded {
+                Text("在每个整点和半点（00 分 / 30 分）扫描一次大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启后后台会保持运行以按时检测。")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Toggle(isOn: enabledBinding) {
                 Text("开启关键词提醒")
                     .font(.subheadline.weight(.medium))
@@ -105,8 +124,8 @@ struct KeywordAlertView: View {
                     .font(.caption)
                     .foregroundStyle(AppTheme.textHint)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 86), spacing: 8, alignment: .leading)],
-                          alignment: .leading, spacing: 8) {
+                // 紧凑流式排布：按内容宽度自然换行，避免网格造成的松垮零乱
+                FlowLayout(spacing: 8, lineSpacing: 8) {
                     ForEach(keywords, id: \.self) { kw in
                         HStack(spacing: 4) {
                             Text(kw)
@@ -122,8 +141,8 @@ struct KeywordAlertView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
                         .background(AppTheme.brandSoft)
                         .clipShape(Capsule())
                     }
@@ -461,5 +480,50 @@ struct KeywordAlertView: View {
         store.alertSettings = s
         store.save()
         store.logSystem("提醒", "PushPlus 测试推送\(res.ok ? "成功" : "失败")：\(res.message)")
+    }
+}
+
+/// 流式布局：子视图按自身宽度从左到右排列，放不下自动换行
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var maxX: CGFloat = 0
+        for v in subviews {
+            let size = v.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            x += size.width + spacing
+            maxX = max(maxX, x - spacing)
+            lineHeight = max(lineHeight, size.height)
+        }
+        let width = maxWidth.isFinite ? maxWidth : maxX
+        return CGSize(width: width, height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = bounds.width
+        var x: CGFloat = bounds.minX
+        var y: CGFloat = bounds.minY
+        var lineHeight: CGFloat = 0
+        for v in subviews {
+            let size = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.minX + maxWidth {
+                x = bounds.minX
+                y += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
     }
 }

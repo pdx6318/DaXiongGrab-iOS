@@ -106,15 +106,40 @@ enum SLAPI {
     private static let nameKeys = ["username", "user_name", "userName", "nickname", "nick_name", "nickName", "nick",
                                    "account", "user_account", "real_name", "realName", "name"]
 
+    /// 判断是否真的是手机号（只过滤 11 位手机号 / 脱敏手机号；允许站点昵称是纯数字）
+    private static func isPhoneValue(_ value: String) -> Bool {
+        let compact = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "-", with: "")
+        guard !compact.isEmpty else { return false }
+        if compact.range(of: "^(\\+?86)?1[3-9]\\d{9}$", options: .regularExpression) != nil { return true }
+        if compact.range(of: "^(\\+?86)?1[3-9]\\d[*xX]{4}\\d{4}$", options: .regularExpression) != nil { return true }
+        return false
+    }
+
     private static func firstNonPhoneName(_ o: [String: Any]) -> String {
         for key in nameKeys {
             guard let raw = o[key] else { continue }
             let v = strVal(raw)
             if v.isEmpty { continue }
-            if DXConfig.isPhoneLike(v) { continue }
+            if isPhoneValue(v) { continue }
             return v
         }
         return ""
+    }
+
+    /// 从用户信息对象（含 user/userinfo/member 子对象）里提取昵称
+    private static func extractName(from data: [String: Any]) -> String {
+        var name = firstNonPhoneName(data)
+        if name.isEmpty {
+            for key in ["user", "userinfo", "userInfo", "member"] {
+                if let sub = data[key] as? [String: Any] {
+                    name = firstNonPhoneName(sub)
+                    if !name.isEmpty { break }
+                }
+            }
+        }
+        return name
     }
 
     // MARK: - 登录 / 用户信息
@@ -193,6 +218,17 @@ enum SLAPI {
                     if let sub = data[key] as? [String: Any] {
                         if uid <= 0 { uid = firstPositiveLong(sub, keys: ["id", "user_id", "userId", "uid"]) }
                         if name.isEmpty { name = firstNonPhoneName(sub) }
+                    }
+                }
+            }
+            // userInfo 没给昵称时，再用 H5 个人对象接口补一次
+            if name.isEmpty && uid > 0 {
+                if let hRaw = try? await rawPost(path: SLConfig.pathH5UserInfo,
+                                                 body: SLConfig.buildH5UserBody(userId: uid),
+                                                 session: session, timeout: 8.0),
+                   let hRoot = parseObject(hRaw.text), intVal(hRoot["code"]) == 1 {
+                    if let hData = hRoot["data"] as? [String: Any] {
+                        name = extractName(from: hData)
                     }
                 }
             }

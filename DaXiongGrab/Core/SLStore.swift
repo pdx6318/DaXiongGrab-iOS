@@ -67,11 +67,19 @@ final class SLStore {
             if let id = Int64(k), v.count >= 1 { map[id] = v }
         }
         nextMap = map
-        // 清理旧的手机号伪装备注
+        // 清理旧的手机号伪装备注 / 昵称（界面不展示手机号）
         var changed = false
-        for i in accounts.indices where DXConfig.isPhoneLike(accounts[i].remark) {
-            accounts[i].remark = ""
-            changed = true
+        for i in accounts.indices {
+            if DXConfig.isPhoneLike(accounts[i].remark) {
+                accounts[i].remark = ""
+                changed = true
+            }
+            let nick = accounts[i].nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+            if nick.range(of: "^(\\+?86)?1[3-9]\\d{9}$", options: .regularExpression) != nil
+                || nick.range(of: "^(\\+?86)?1[3-9]\\d[*xX]{4}\\d{4}$", options: .regularExpression) != nil {
+                accounts[i].nickname = ""
+                changed = true
+            }
         }
         if changed { save() }
     }
@@ -113,8 +121,11 @@ final class SLStore {
     }
 
     func displayName(_ account: SLAccount) -> String {
-        if !account.remark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return account.remark }
-        if !account.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return account.nickname }
+        // 优先显示登录时从站点获取的昵称，其次备注，最后才回退「账号N」
+        let nick = account.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !nick.isEmpty && nick != account.phone { return nick }
+        let remark = account.remark.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !remark.isEmpty { return remark }
         if let idx = indexOf(account.id) { return "账号\(idx + 1)" }
         return "账号"
     }

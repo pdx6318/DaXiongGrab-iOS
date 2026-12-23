@@ -53,6 +53,9 @@ struct SLHomeView: View {
     @State private var showAddSheet = false
     @State private var editingAccount: SLAccount?
     @State private var logExpanded = true
+    @State private var grabExpanded = true
+    @State private var trialExpanded = true
+    @State private var nicknamesRefreshed = false
     @State private var showDisclaimer = false
     @State private var showOffsetSheet = false
     @State private var toast = ""
@@ -77,9 +80,6 @@ struct SLHomeView: View {
                                 onOpenZero: { path.append(.zeroList) },
                                 onDelete: { store.deleteAccount(acc.id) }
                             )
-                        }
-                        if let first = store.accounts.first(where: { $0.isReady }) {
-                            pendingOrdersEntry(accountID: first.id)
                         }
                     }
 
@@ -157,6 +157,7 @@ struct SLHomeView: View {
             .onAppear {
                 scheduler.bootstrap()
                 handlePendingTarget()
+                refreshMissingNicknames()
             }
             .onReceive(NotificationCenter.default.publisher(for: .slOpenTarget)) { _ in
                 handlePendingTarget()
@@ -227,52 +228,38 @@ struct SLHomeView: View {
             .dxCard()
     }
 
-    private func pendingOrdersEntry(accountID: UUID) -> some View {
-        Button {
-            path.append(.pending(accountID: accountID, kind: "order", orderId: ""))
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "doc.text.magnifyingglass")
-                    .foregroundStyle(AppTheme.brand)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("待提交订单")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Text("查看已申请到的待提交订单，尽快下单提交（H5 自动带入登录态）")
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.textSecondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textHint)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .dxCard()
-    }
-
     // MARK: - 0元抢购预约列表
 
     private var grabSection: some View {
         let tasks = store.grabTasks.sorted { $0.targetAt < $1.targetAt }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Text("0元抢购预约（\(tasks.count)）")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { grabExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("0元抢购预约（\(tasks.count)）")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Image(systemName: grabExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppTheme.textHint)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
                 Spacer()
                 Button("整点后 \(store.grabOffsetSec) 秒 ⚙") { showOffsetSheet = true }
                     .font(.caption.weight(.medium))
                     .foregroundStyle(AppTheme.brand)
                     .buttonStyle(.plain)
             }
-            ForEach(tasks) { task in
-                SLGrabTaskRow(task: task) {
-                    scheduler.cancelGrab(task.activityId)
-                    showToast("已取消预约：\(task.displayTitle)")
+            if grabExpanded {
+                ForEach(tasks) { task in
+                    SLGrabTaskRow(task: task) {
+                        scheduler.cancelGrab(task.activityId)
+                        showToast("已取消预约：\(task.displayTitle)")
+                    }
                 }
             }
         }
@@ -284,13 +271,27 @@ struct SLHomeView: View {
     private var trialSection: some View {
         let jobs = store.trialJobs.sorted { $0.targetAt < $1.targetAt }
         return VStack(alignment: .leading, spacing: 8) {
-            Text("试用定时申请（\(jobs.count)）")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.textPrimary)
-            ForEach(jobs) { job in
-                SLTrialJobRow(job: job) {
-                    scheduler.cancelTrialJob(job.activityId)
-                    showToast("已取消定时：\(job.displayTitle)")
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { trialExpanded.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Text("试用定时申请（\(jobs.count)）")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Image(systemName: trialExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.textHint)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if trialExpanded {
+                ForEach(jobs) { job in
+                    SLTrialJobRow(job: job) {
+                        scheduler.cancelTrialJob(job.activityId)
+                        showToast("已取消定时：\(job.displayTitle)")
+                    }
                 }
             }
         }
@@ -387,6 +388,36 @@ struct SLHomeView: View {
             path.append(.pending(accountID: t.accountID, kind: "buying", orderId: t.orderId))
         } else {
             path.append(.pending(accountID: t.accountID, kind: "order", orderId: ""))
+        }
+    }
+
+    /// 旧数据里没有昵称的账号，补拉一次站点昵称，直接显示登录时的昵称而不是「账号N」
+    private func refreshMissingNicknames() {
+        guard !nicknamesRefreshed else { return }
+        nicknamesRefreshed = true
+        let targets = store.accounts.filter {
+            $0.isReady && $0.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard !targets.isEmpty else { return }
+        Task { @MainActor in
+            for acc in targets {
+                let info = await SLAPI.fetchUserInfo(session: acc.session)
+                guard info.ok else { continue }
+                guard var latest = store.account(acc.id) else { continue }
+                var changed = false
+                if !info.name.isEmpty && latest.nickname != info.name {
+                    latest.nickname = info.name
+                    changed = true
+                }
+                if info.userId > 0 && latest.serverId != info.userId {
+                    latest.serverId = info.userId
+                    changed = true
+                }
+                if changed {
+                    store.updateAccount(latest)
+                    store.log(store.displayName(latest), "已同步站点昵称")
+                }
+            }
         }
     }
 
@@ -577,7 +608,8 @@ struct SLAccountRow: View {
         var parts: [String] = []
         if account.serverId > 0 { parts.append("ID \(account.serverId)") }
         if !account.phone.isEmpty { parts.append(Self.maskPhone(account.phone)) }
-        if !account.nickname.isEmpty { parts.append(account.nickname) }
+        let nick = account.nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !nick.isEmpty && nick != displayName { parts.append(nick) }
         return parts.joined(separator: " · ")
     }
 
