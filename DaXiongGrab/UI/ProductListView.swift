@@ -71,7 +71,7 @@ struct ProductListView: View {
         if let id = targetAccountID, let acc = store.account(id) {
             return "为「\(store.displayName(acc))」选商品 · 仅显示该账号可抢（已带 Cookie）"
         }
-        return "点「抢购」立即开抢 · 点「定时」到点自动开抢 · 定时前先校验账号能否抢"
+        return "即将开始可点「定时」到点自动开抢 · 已开抢可点「抢购」· 定时前先校验账号能否抢"
     }
 
     private var targetSession: String {
@@ -403,6 +403,10 @@ struct ProductListView: View {
     private func act(_ action: ProductAction, on product: Product) {
         if let id = targetAccountID {
             guard let acc = store.account(id) else { return }
+            if let limit = store.grabLimit(accountID: id) {
+                showToast("该账号近30天抢购已达上限，\(limit.untilDateText) 前不参与抢购")
+                return
+            }
             guard acc.hasSession else {
                 showToast("该账号尚未登录，请先返回首页点击「登陆」")
                 return
@@ -437,10 +441,17 @@ struct ProductListView: View {
     }
 
     private func apply(_ action: ProductAction, product: Product, accountIDs: [UUID]) {
+        // 过滤掉近30天抢购上限受限的账号（到期前不参与任何抢购活动）
+        let allowedIDs = accountIDs.filter { store.grabLimit(accountID: $0) == nil }
+        if allowedIDs.count < accountIDs.count {
+            let blocked = accountIDs.count - allowedIDs.count
+            showToast("已跳过 \(blocked) 个近30天抢购受限的账号")
+        }
+        guard !allowedIDs.isEmpty else { return }
         switch action {
         case .runNow:
             var okCount = 0
-            for id in accountIDs {
+            for id in allowedIDs {
                 guard var acc = store.account(id), acc.hasSession, !acc.state.isActive else { continue }
                 acc.productId = product.tId
                 acc.productTitle = product.title
@@ -457,7 +468,7 @@ struct ProductListView: View {
         case .schedule:
             guard canSchedule(product) else { return }
             var okCount = 0
-            for id in accountIDs where store.account(id)?.hasSession == true && store.account(id)?.state.isActive == false {
+            for id in allowedIDs where store.account(id)?.hasSession == true && store.account(id)?.state.isActive == false {
                 DXScheduler.shared.schedule(accountID: id, product: product)
                 okCount += 1
             }
@@ -552,10 +563,16 @@ private struct ProductRow: View {
             }
             Spacer(minLength: 2)
             VStack(spacing: 6) {
-                Button("抢购") { onRun() }
-                    .buttonStyle(DXPrimaryButton(compact: true))
-                Button("定时") { onSchedule() }
-                    .buttonStyle(DXOutlineButton(compact: true))
+                // 即将开始且尚未到点的商品只需要「定时」，不再显示「抢购」
+                if product.startAtMs > nowServerMs {
+                    Button("定时") { onSchedule() }
+                        .buttonStyle(DXOutlineButton(compact: true))
+                } else {
+                    Button("抢购") { onRun() }
+                        .buttonStyle(DXPrimaryButton(compact: true))
+                    Button("定时") { onSchedule() }
+                        .buttonStyle(DXOutlineButton(compact: true))
+                }
             }
         }
         .padding(11)
@@ -586,7 +603,7 @@ private struct AccountChooserSheet: View {
     @State private var checkingAll = false
 
     private var eligible: [Account] {
-        accounts.filter { $0.hasSession && !$0.state.isActive }
+        accounts.filter { $0.hasSession && !$0.state.isActive && store.grabLimit(accountID: $0.id) == nil }
     }
 
     private var visibleAccounts: [Account] {
@@ -659,16 +676,17 @@ private struct AccountChooserSheet: View {
     }
 
     private func stateFor(_ acc: Account) -> AccountCheckState? {
-        guard acc.hasSession, !acc.state.isActive else { return nil }
+        guard acc.hasSession, !acc.state.isActive, store.grabLimit(accountID: acc.id) == nil else { return nil }
         return checks[acc.id] ?? .checking
     }
 
     private func rowEnabled(_ acc: Account) -> Bool {
-        acc.hasSession && !acc.state.isActive && stateFor(acc) == .visible
+        acc.hasSession && !acc.state.isActive && store.grabLimit(accountID: acc.id) == nil && stateFor(acc) == .visible
     }
 
     private func accountRow(_ acc: Account) -> some View {
         let st = stateFor(acc)
+        let limit = store.grabLimit(accountID: acc.id)
         return Button {
             onPick([acc.id])
             dismiss()
@@ -677,7 +695,11 @@ private struct AccountChooserSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(store.displayName(acc))
                         .foregroundStyle(AppTheme.textPrimary)
-                    if let st = st {
+                    if let limit = limit {
+                        Text("近30天抢购已达上限，\(limit.untilDateText) 前不参与抢购")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.state("error"))
+                    } else if let st = st {
                         switch st {
                         case .restricted:
                             Text("该账号看不到此商品（站点限制），不可\(action.verb)")
@@ -697,7 +719,13 @@ private struct AccountChooserSheet: View {
                     }
                 }
                 Spacer(minLength: 4)
-                statusView(acc: acc, st: st)
+                if limit != nil {
+                    Text("抢购受限")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("error"))
+                } else {
+                    statusView(acc: acc, st: st)
+                }
             }
             .contentShape(Rectangle())
         }

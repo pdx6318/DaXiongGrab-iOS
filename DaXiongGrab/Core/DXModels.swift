@@ -12,6 +12,8 @@ enum AccountState: String, Codable, Equatable {
     case timeout
     case stopped
     case failed
+    /// 站点提示近30天抢购已达上限，账号在恢复日期前不参与抢购活动
+    case limited
 
     var isActive: Bool {
         switch self {
@@ -32,6 +34,7 @@ enum AccountState: String, Codable, Equatable {
         case .timeout: return "未抢到"
         case .stopped: return "已停止"
         case .failed: return "异常"
+        case .limited: return "抢购受限"
         }
     }
 
@@ -41,7 +44,7 @@ enum AccountState: String, Codable, Equatable {
         case .running: return "running"
         case .success: return "success"
         case .orderUnknown, .stopKeyword: return "warn"
-        case .sessionInvalid, .failed: return "error"
+        case .sessionInvalid, .failed, .limited: return "error"
         default: return "idle"
         }
     }
@@ -134,6 +137,29 @@ struct LogLine: Codable, Identifiable, Equatable {
     }
 }
 
+/// 站点返回的「近30天抢购已达上限」限制：untilMs 为该日期北京时间 0 点，此之前账号不参与任何抢购活动
+struct DXGrabLimit: Codable, Equatable {
+    var message: String = ""
+    /// 恢复可抢的时间（服务器时钟域毫秒，通常为提示日期 00:00:00）
+    var untilMs: Int64 = 0
+    /// 检测到限制的时间
+    var detectedAt: Int64 = 0
+
+    /// 提示日期 yyyy-MM-dd（北京时间）
+    var untilDateText: String { DXConfig.formatLimitDate(untilMs) }
+
+    /// 距恢复还有多久的可读文案
+    func remainingText(now: Int64) -> String {
+        let left = untilMs - now
+        guard left > 0 else { return "已恢复" }
+        let days = left / 86_400_000
+        let hours = (left % 86_400_000) / 3_600_000
+        if days > 0 { return hours > 0 ? "\(days) 天 \(hours) 小时后" : "\(days) 天后" }
+        let mins = max(1, (left % 3_600_000) / 60_000)
+        return "\(hours) 小时 \(mins) 分钟后"
+    }
+}
+
 /// 关键词提醒配置（随 dx_state.json 一起持久化）
 struct DXAlertSettings: Codable, Equatable {
     /// 是否开启关键词提醒
@@ -153,6 +179,57 @@ struct DXAlertSettings: Codable, Equatable {
     var lastMatches: [DXAlertMatch] = []
     /// 已经提醒过的商品 tId，避免每半小时重复推送同一商品
     var notifiedIds: [String] = []
+    /// 命中关键词的商品是否自动为指定账号定时抢购（大熊 / 石榴共用）
+    var autoScheduleEnabled: Bool = false
+    /// 参与自动定时的 大熊账号 UUID 字符串
+    var autoDXAccountIDs: [String] = []
+    /// 参与自动定时的 石榴账号 UUID 字符串
+    var autoSLAccountIDs: [String] = []
+    /// 已经尝试过自动定时的命中商品 tId（避免重复定时）
+    var autoHandledIds: [String] = []
+
+    init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, keywords, pushplusToken, lastCheckAt, lastCheckSummary
+        case lastPushAt, lastPushResult, lastMatches, notifiedIds
+        case autoScheduleEnabled, autoDXAccountIDs, autoSLAccountIDs, autoHandledIds
+    }
+
+    /// 兼容旧版 dx_state.json：缺失的新字段使用默认值
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        keywords = try c.decodeIfPresent([String].self, forKey: .keywords) ?? []
+        pushplusToken = try c.decodeIfPresent(String.self, forKey: .pushplusToken) ?? ""
+        lastCheckAt = try c.decodeIfPresent(Int64.self, forKey: .lastCheckAt) ?? 0
+        lastCheckSummary = try c.decodeIfPresent(String.self, forKey: .lastCheckSummary) ?? ""
+        lastPushAt = try c.decodeIfPresent(Int64.self, forKey: .lastPushAt) ?? 0
+        lastPushResult = try c.decodeIfPresent(String.self, forKey: .lastPushResult) ?? ""
+        lastMatches = try c.decodeIfPresent([DXAlertMatch].self, forKey: .lastMatches) ?? []
+        notifiedIds = try c.decodeIfPresent([String].self, forKey: .notifiedIds) ?? []
+        autoScheduleEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoScheduleEnabled) ?? false
+        autoDXAccountIDs = try c.decodeIfPresent([String].self, forKey: .autoDXAccountIDs) ?? []
+        autoSLAccountIDs = try c.decodeIfPresent([String].self, forKey: .autoSLAccountIDs) ?? []
+        autoHandledIds = try c.decodeIfPresent([String].self, forKey: .autoHandledIds) ?? []
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(enabled, forKey: .enabled)
+        try c.encode(keywords, forKey: .keywords)
+        try c.encode(pushplusToken, forKey: .pushplusToken)
+        try c.encode(lastCheckAt, forKey: .lastCheckAt)
+        try c.encode(lastCheckSummary, forKey: .lastCheckSummary)
+        try c.encode(lastPushAt, forKey: .lastPushAt)
+        try c.encode(lastPushResult, forKey: .lastPushResult)
+        try c.encode(lastMatches, forKey: .lastMatches)
+        try c.encode(notifiedIds, forKey: .notifiedIds)
+        try c.encode(autoScheduleEnabled, forKey: .autoScheduleEnabled)
+        try c.encode(autoDXAccountIDs, forKey: .autoDXAccountIDs)
+        try c.encode(autoSLAccountIDs, forKey: .autoSLAccountIDs)
+        try c.encode(autoHandledIds, forKey: .autoHandledIds)
+    }
 
     /// 去掉空白、去重（不区分大小写）后的关键词
     var cleanedKeywords: [String] {
@@ -168,6 +245,11 @@ struct DXAlertSettings: Codable, Equatable {
         }
         return out
     }
+
+    /// 参与自动定时的大熊账号 UUID 集合
+    var autoDXIDs: Set<UUID> { Set(autoDXAccountIDs.compactMap { UUID(uuidString: $0) }) }
+    /// 参与自动定时的石榴账号 UUID 集合
+    var autoSLIDs: Set<UUID> { Set(autoSLAccountIDs.compactMap { UUID(uuidString: $0) }) }
 }
 
 /// 一条关键词命中的即将开始商品
@@ -190,6 +272,8 @@ enum GrabResult: Equatable {
     case timeout
     case cancelled
     case error(String)
+    /// 站点提示近30天抢购已达上限
+    case accountLimit(DXGrabLimit)
 
     var isSuccess: Bool {
         if case .success = self { return true }

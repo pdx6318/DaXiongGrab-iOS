@@ -188,4 +188,76 @@ enum DXConfig {
         guard let date = f.date(from: raw) else { return nil }
         return Int64(date.timeIntervalSince1970 * 1000.0)
     }
+
+    // MARK: - 近30天抢购上限
+
+    /// 恢复可抢日期的展示文案（北京时间 yyyy-MM-dd）
+    static func formatLimitDate(_ serverMs: Int64) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = beijingZone
+        return f.string(from: Date(timeIntervalSince1970: Double(serverMs) / 1000.0))
+    }
+
+    /// 解析站点返回的「您近30天已达抢购上限，请在2027-01-05号以后再抢购」提示；
+    /// 没有此类提示返回 nil。解析不到具体日期时按当前时间 + 30 天兜底。
+    static func parseGrabLimit(usermsg: String?, body: String, now: Int64) -> DXGrabLimit? {
+        let decodedBody = DXAPI.unescape(body)
+        let candidates: [String] = [usermsg ?? "", decodedBody]
+        var hit = ""
+        for raw in candidates where !raw.isEmpty {
+            if raw.contains("近30天")
+                || (raw.contains("30天") && (raw.contains("上限") || raw.contains("抢购")))
+                || raw.contains("以后再抢购") {
+                hit = raw
+                break
+            }
+        }
+        guard !hit.isEmpty else { return nil }
+
+        var message = ""
+        if let u = usermsg?.trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty,
+           u.contains("30天") || u.contains("上限") || u.contains("再") {
+            message = u
+        } else {
+            for pattern in ["\"usermsg\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"",
+                            "\"msg\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\""] {
+                if let m = firstCapture(pattern, in: decodedBody), !m.isEmpty {
+                    message = DXAPI.unescape(m)
+                    break
+                }
+            }
+            if message.isEmpty {
+                let trimmed = decodedBody.trimmingCharacters(in: .whitespacesAndNewlines)
+                message = trimmed.hasPrefix("{") ? "您近30天已达抢购上限" : String(trimmed.prefix(120))
+            }
+        }
+
+        let dateText = usermsg ?? decodedBody
+        var untilMs: Int64 = 0
+        let patterns = ["(\\d{4})\\s*[-/.年]\\s*(\\d{1,2})\\s*[-/.月]\\s*(\\d{1,2})"]
+        let ns = dateText as NSString
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            if let m = regex.firstMatch(in: dateText, range: NSRange(location: 0, length: ns.length)),
+               m.numberOfRanges >= 4,
+               let y = Int(ns.substring(with: m.range(at: 1))),
+               let mo = Int(ns.substring(with: m.range(at: 2))),
+               let d = Int(ns.substring(with: m.range(at: 3))),
+               (2000...2100).contains(y), (1...12).contains(mo), (1...31).contains(d) {
+                var cal = Calendar(identifier: .gregorian)
+                cal.timeZone = beijingZone
+                var comps = DateComponents()
+                comps.year = y; comps.month = mo; comps.day = d
+                comps.hour = 0; comps.minute = 0; comps.second = 0
+                if let date = cal.date(from: comps) {
+                    untilMs = Int64(date.timeIntervalSince1970 * 1000)
+                    break
+                }
+            }
+        }
+        if untilMs <= now { untilMs = now + 30 * 86_400_000 }
+        return DXGrabLimit(message: message, untilMs: untilMs, detectedAt: now)
+    }
 }

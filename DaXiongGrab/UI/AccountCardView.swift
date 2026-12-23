@@ -51,7 +51,14 @@ struct AccountCardView: View {
     private var accountsActive: Bool {
         scheduler.runningAccountIDs.contains(account.id) || scheduler.waitingAccountIDs.contains(account.id)
     }
+    private var activeLimit: DXGrabLimit? {
+        store.grabLimit(accountID: account.id)
+    }
+    /// 近30天抢购上限拦截中：到期前不参与任何抢购活动
+    private var isLimited: Bool { activeLimit != nil }
     private var effectiveState: AccountState {
+        if activeLimit != nil { return .limited }
+        if account.state == .limited { return .idle }
         if account.state == .idle,
            let job = store.job(for: account.id), job.targetServerAt > store.nowServerMs {
             return .scheduled
@@ -65,6 +72,10 @@ struct AccountCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             headerRow
+
+            if let limit = activeLimit {
+                limitNotice(limit)
+            }
 
             if !collapsed {
                 contentRows
@@ -127,6 +138,33 @@ struct AccountCardView: View {
         }
     }
 
+    /// 近30天抢购上限提示：折叠状态也展示，避免误点运行/定时
+    private func limitNotice(_ limit: DXGrabLimit) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 5) {
+                Image(systemName: "exclamationmark.octagon.fill")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.state("error"))
+                Text(limit.message)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppTheme.state("error"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("截止 \(limit.untilDateText) 前该账号不参与抢购 / 定时 / 自动定时（还有 \(limit.remainingText(now: store.nowServerMs))），到期自动恢复。")
+                .font(.caption2)
+                .foregroundStyle(AppTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.state("error").opacity(0.10))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(AppTheme.state("error").opacity(0.35), lineWidth: 1)
+        }
+    }
+
     private var contentRows: some View {
         VStack(alignment: .leading, spacing: 8) {
             // 商品ID、登陆、运行/停止、定时运行 全部排在同一行，减少卡片高度
@@ -136,7 +174,7 @@ struct AccountCardView: View {
                     .textFieldStyle(.plain)
                     .dxInput(monospaced: true)
                     .frame(width: 112)
-                    .disabled(isActive)
+                    .disabled(isActive || isLimited)
                 Button("登陆") { onLogin() }
                     .buttonStyle(DXOutlineButton(compact: true))
                     .disabled(isActive)
@@ -146,11 +184,15 @@ struct AccountCardView: View {
                 } else {
                     Button("运行") { onRun() }
                         .buttonStyle(DXPrimaryButton(compact: true))
+                        .disabled(isLimited)
+                        .opacity(isLimited ? 0.42 : 1)
                 }
                 Button(accountsActive ? "定时中…" : "定时运行") {
                     if accountsActive { onStop() } else { onSchedule() }
                 }
                 .buttonStyle(DXOutlineButton(compact: true))
+                .disabled(isLimited && !accountsActive)
+                .opacity((isLimited && !accountsActive) ? 0.42 : 1)
                 Spacer(minLength: 0)
             }
 

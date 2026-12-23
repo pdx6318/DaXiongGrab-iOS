@@ -30,6 +30,7 @@ final class DXScheduler {
     func bootstrap() {
         guard !bootstrapped else { return }
         bootstrapped = true
+        DXStore.shared.pruneExpiredGrabLimits()
         DXNotifications.shared.requestAuthorization()
         restoreJobs()
         syncKeepAlive()
@@ -44,6 +45,16 @@ final class DXScheduler {
         for job in DXStore.shared.jobs {
             guard var account = DXStore.shared.account(job.accountID) else {
                 DXStore.shared.removeJob(job.accountID)
+                continue
+            }
+            if let limit = DXStore.shared.grabLimit(accountID: job.accountID) {
+                DXStore.shared.removeJob(job.accountID)
+                account.state = .limited
+                account.targetServerAt = 0
+                account.statusNote = limit.message
+                DXStore.shared.updateAccount(account)
+                DXStore.shared.log(DXStore.shared.displayName(account),
+                                   "⛔ 账号近30天抢购已达上限，已取消其定时任务（\(limit.untilDateText) 前不参与抢购）")
                 continue
             }
             if job.targetServerAt < now - DXConfig.lateGraceMs {
@@ -65,9 +76,18 @@ final class DXScheduler {
 
     // MARK: - 定时 / 立即运行 / 停止
 
+    private func limitBlockNote(_ limit: DXGrabLimit) -> String {
+        "该账号近30天抢购已达上限，\(limit.untilDateText) 前不参与抢购/定时"
+    }
+
     /// 从 0元购预告列表点选商品后定时（开抢前 3 秒）
     func schedule(accountID: UUID, product: Product) {
         guard var account = DXStore.shared.account(accountID) else { return }
+        if let limit = DXStore.shared.grabLimit(accountID: accountID) {
+            DXStore.shared.log(DXStore.shared.displayName(account),
+                               "⛔ 无法定时：\(limitBlockNote(limit))")
+            return
+        }
         guard account.hasSession else {
             DXStore.shared.log(DXStore.shared.displayName(account), "无法定时：尚未登录，请先点击「登录」获取 Cookie")
             return
@@ -110,6 +130,10 @@ final class DXScheduler {
     func scheduleSelectedChecked(accountID: UUID) async -> DXScheduleCheckResult {
         guard let account = DXStore.shared.account(accountID) else { return .ignored }
         let name = DXStore.shared.displayName(account)
+        if let limit = DXStore.shared.grabLimit(accountID: accountID) {
+            DXStore.shared.log(name, "⛔ 无法定时运行：\(limitBlockNote(limit))")
+            return .blocked(limitBlockNote(limit))
+        }
         let productID = account.productId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard account.hasSession, !productID.isEmpty, account.productStartAt > 0,
               account.productStartAt - DXConfig.earlyMs >= DXClock.shared.nowServerMs() - 1000 else {
@@ -147,6 +171,11 @@ final class DXScheduler {
 
     func runNow(accountID: UUID) {
         guard var account = DXStore.shared.account(accountID) else { return }
+        if let limit = DXStore.shared.grabLimit(accountID: accountID) {
+            DXStore.shared.log(DXStore.shared.displayName(account),
+                               "⛔ 无法运行：\(limitBlockNote(limit))")
+            return
+        }
         guard !account.productId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             DXStore.shared.log(DXStore.shared.displayName(account), "无法运行：商品 ID 为空")
             return
@@ -360,6 +389,12 @@ final class DXScheduler {
                 }
             }
 
+            if case .accountLimit(let limit) = result {
+                // 记录限制日期：到期前账号不参与任何抢购 / 定时 / 自动定时
+                DXStore.shared.setGrabLimit(accountID: accountID, limit)
+                DXStore.shared.log(name, "⛔ \(limit.message)（\(limit.untilDateText) 前不参与抢购活动）")
+            }
+
             if var account = DXStore.shared.account(accountID) {
                 account.state = self.state(for: result)
                 switch result {
@@ -367,6 +402,7 @@ final class DXScheduler {
                 case .orderUnknown(let msg): account.statusNote = msg
                 case .stopKeyword(let kw): account.statusNote = "命中「\(kw)」"
                 case .error(let msg): account.statusNote = msg
+                case .accountLimit(let limit): account.statusNote = limit.message
                 default: account.statusNote = ""
                 }
                 DXStore.shared.updateAccount(account)
@@ -389,6 +425,7 @@ final class DXScheduler {
         case .timeout: return .timeout
         case .cancelled: return .stopped
         case .error: return .failed
+        case .accountLimit: return .limited
         }
     }
 

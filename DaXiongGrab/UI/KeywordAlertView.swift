@@ -4,6 +4,7 @@ import SwiftUI
 struct KeywordAlertView: View {
     @Bindable private var store = DXStore.shared
     @Bindable private var alerts = DXKeywordAlerts.shared
+    @Bindable private var slStore = SLStore.shared
     @State private var newKeyword = ""
     @State private var testing = false
     @State private var pushMessage = ""
@@ -11,6 +12,7 @@ struct KeywordAlertView: View {
     @State private var editingToken = false
     @State private var systemLogExpanded = true
     @State private var introExpanded = false
+    @State private var autoExpanded = false
 
     private var keywords: [String] { store.alertSettings.cleanedKeywords }
     private var token: String { store.alertSettings.pushplusToken }
@@ -46,6 +48,7 @@ struct KeywordAlertView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     introCard
                     keywordsCard
+                    autoScheduleCard
                     pushplusCard
                     statusCard
                     systemLogCard
@@ -91,7 +94,7 @@ struct KeywordAlertView: View {
                 .buttonStyle(.plain)
             }
             if introExpanded {
-                Text("在每个整点和半点（00 分 / 30 分）扫描一次大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启后后台会保持运行以按时检测。")
+                Text("在每个整点和半点（00 分 / 30 分）扫描一次大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启「命中后自动定时抢购」后，还会为勾选的账号自动定时。开启后后台会保持运行以按时检测。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -163,6 +166,261 @@ struct KeywordAlertView: View {
                 .foregroundStyle(AppTheme.textHint)
         }
         .dxCard()
+    }
+
+    // MARK: - 命中后自动定时抢购
+
+    private var autoScheduleEnabledBinding: Binding<Bool> {
+        Binding(get: { store.alertSettings.autoScheduleEnabled },
+                set: { value in
+                    var s = store.alertSettings
+                    s.autoScheduleEnabled = value
+                    if value { s.autoHandledIds = [] }
+                    store.alertSettings = s
+                    store.save()
+                    store.logSystem("提醒", value ? "已开启命中关键词自动定时抢购" : "已关闭命中关键词自动定时抢购")
+                    DXScheduler.shared.syncKeepAlive()
+                    if value && store.alertSettings.enabled && !keywords.isEmpty {
+                        Task { await alerts.performCheck(manual: false) }
+                    }
+                })
+    }
+
+    private var autoDXSelectedCount: Int {
+        let ids = store.alertSettings.autoDXIDs
+        return store.accounts.filter { ids.contains($0.id) }.count
+    }
+
+    private var autoSLSelectedCount: Int {
+        let ids = store.alertSettings.autoSLIDs
+        return slStore.accounts.filter { ids.contains($0.id) }.count
+    }
+
+    private var autoStatusText: String {
+        guard store.alertSettings.autoScheduleEnabled else { return "未开启" }
+        return "已开启 · 大熊 \(autoDXSelectedCount) · 石榴 \(autoSLSelectedCount)"
+    }
+
+    private var autoScheduleCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { autoExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "bolt.fill")
+                        .foregroundStyle(AppTheme.brand)
+                    Text("命中后自动定时抢购")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 2)
+                    Text(autoStatusText)
+                        .font(.caption)
+                        .foregroundStyle(store.alertSettings.autoScheduleEnabled ? AppTheme.state("success") : AppTheme.textHint)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Image(systemName: autoExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.textHint)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if autoExpanded {
+                Toggle(isOn: autoScheduleEnabledBinding) {
+                    Text("命中关键词后自动定时抢购")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.textPrimary)
+                }
+                .tint(AppTheme.brand)
+
+                Text("关键词命中的商品会自动为下方勾选的账号定时：大熊按开抢前 3 秒定时；石榴 0 元抢购按整点偏移预约下一波，试用按开放时间自动申请。结果会发本机通知，并随关键词提醒一起推送到微信（需在上方 PushPlus 配置 token）。")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if store.alertSettings.autoScheduleEnabled && !enabled {
+                    Text("提示：上方「开启关键词提醒」未开启，不会自动扫描与定时。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("warn"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if store.alertSettings.autoScheduleEnabled && keywords.isEmpty {
+                    Text("提示：还没有关键词，添加关键词后命中才会自动定时。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("warn"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                autoDXSelector
+                Divider()
+                autoSLSelector
+            }
+        }
+        .dxCard()
+    }
+
+    private var autoDXSelector: some View {
+        let selected = store.alertSettings.autoDXIDs
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("大熊账号（已选 \(autoDXSelectedCount)）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer(minLength: 2)
+                Button("全选") {
+                    var s = store.alertSettings
+                    s.autoDXAccountIDs = store.accounts.map { $0.id.uuidString }
+                    store.alertSettings = s
+                    store.save()
+                    logAutoSelection()
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppTheme.brand)
+                .buttonStyle(.plain)
+                Button("清空") {
+                    var s = store.alertSettings
+                    s.autoDXAccountIDs = []
+                    store.alertSettings = s
+                    store.save()
+                    logAutoSelection()
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppTheme.textSecondary)
+                .buttonStyle(.plain)
+            }
+            if store.accounts.isEmpty {
+                Text("暂无大熊账号（到大熊抢购页添加）")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
+            } else {
+                ForEach(store.accounts) { acc in
+                    let isSelected = selected.contains(acc.id)
+                    let limit = store.grabLimit(accountID: acc.id)
+                    let subtitle: String = {
+                        if let limit = limit { return "近30天抢购受限至 \(limit.untilDateText) · 不参与" }
+                        if !acc.hasSession { return "未登录 · 不参与" }
+                        if acc.state.isActive { return "任务中 · 本轮跳过" }
+                        return "已登录"
+                    }()
+                    autoAccountRow(title: store.displayName(acc),
+                                   subtitle: subtitle,
+                                   selected: isSelected,
+                                   warning: limit != nil || !acc.hasSession) {
+                        var s = store.alertSettings
+                        let key = acc.id.uuidString
+                        if let idx = s.autoDXAccountIDs.firstIndex(of: key) {
+                            s.autoDXAccountIDs.remove(at: idx)
+                        } else {
+                            s.autoDXAccountIDs.append(key)
+                        }
+                        store.alertSettings = s
+                        store.save()
+                        logAutoSelection()
+                    }
+                }
+            }
+        }
+    }
+
+    private var autoSLSelector: some View {
+        let selected = store.alertSettings.autoSLIDs
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("石榴账号（已选 \(autoSLSelectedCount)）")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer(minLength: 2)
+                Button("全选") {
+                    var s = store.alertSettings
+                    s.autoSLAccountIDs = slStore.accounts.map { $0.id.uuidString }
+                    store.alertSettings = s
+                    store.save()
+                    logAutoSelection()
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppTheme.brand)
+                .buttonStyle(.plain)
+                Button("清空") {
+                    var s = store.alertSettings
+                    s.autoSLAccountIDs = []
+                    store.alertSettings = s
+                    store.save()
+                    logAutoSelection()
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppTheme.textSecondary)
+                .buttonStyle(.plain)
+            }
+            if slStore.accounts.isEmpty {
+                Text("暂无石榴账号（到石榴抢购页添加）")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
+            } else {
+                ForEach(slStore.accounts) { acc in
+                    let isSelected = selected.contains(acc.id)
+                    let subtitle: String = acc.isReady
+                        ? (acc.hasPassword ? "已就绪" : "已就绪（未存密码，失效需手动重登）")
+                        : "\(acc.statusText) · 不参与"
+                    autoAccountRow(title: slStore.displayName(acc),
+                                   subtitle: subtitle,
+                                   selected: isSelected,
+                                   warning: !acc.isReady) {
+                        var s = store.alertSettings
+                        let key = acc.id.uuidString
+                        if let idx = s.autoSLAccountIDs.firstIndex(of: key) {
+                            s.autoSLAccountIDs.remove(at: idx)
+                        } else {
+                            s.autoSLAccountIDs.append(key)
+                        }
+                        store.alertSettings = s
+                        store.save()
+                        logAutoSelection()
+                    }
+                }
+            }
+        }
+    }
+
+    private func autoAccountRow(title: String, subtitle: String, selected: Bool, warning: Bool,
+                                onTap: @escaping () -> Void) -> some View {
+        Button(action: onTap) {
+            HStack(spacing: 8) {
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .font(.subheadline)
+                    .foregroundStyle(selected ? AppTheme.brand : AppTheme.textHint)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(warning ? AppTheme.state("warn") : AppTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 2)
+                if selected {
+                    Text(warning ? "已选 · 不参与" : "参与")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(warning ? AppTheme.state("warn") : AppTheme.state("success"))
+                }
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func logAutoSelection() {
+        let s = store.alertSettings
+        let dxNames = store.accounts.filter { s.autoDXIDs.contains($0.id) }.map { store.displayName($0) }
+        let slNames = slStore.accounts.filter { s.autoSLIDs.contains($0.id) }.map { slStore.displayName($0) }
+        let dxText = dxNames.isEmpty ? "无" : dxNames.joined(separator: "、")
+        let slText = slNames.isEmpty ? "无" : slNames.joined(separator: "、")
+        store.logSystem("提醒", "自动定时参与账号已更新：大熊 [\(dxText)] · 石榴 [\(slText)]")
     }
 
     // MARK: - PushPlus

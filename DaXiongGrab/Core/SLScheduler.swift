@@ -462,11 +462,15 @@ final class SLScheduler {
         return 0
     }
 
-    /// 把「即将开始」的商品定时（全部已填 Cookie 的账号加入，同商品只保留一条）。返回关联账号数
+    /// 把「即将开始」的商品定时（默认全部已填 Cookie 的账号；传入 accountIDs 时只定时选定账号，同商品只保留一条）。返回关联账号数
     @discardableResult
-    func scheduleTrialUpcoming(product: SLTrialProduct, targetAt: Int64) -> Int {
+    func scheduleTrialUpcoming(product: SLTrialProduct, targetAt: Int64, accountIDs: [UUID]? = nil) -> Int {
         let store = SLStore.shared
-        let targets = store.accounts.filter { $0.hasSession }
+        var targets = store.accounts.filter { $0.hasSession }
+        if let ids = accountIDs {
+            let picked = Set(ids)
+            targets = store.accounts.filter { picked.contains($0.id) && $0.isReady }
+        }
         guard !targets.isEmpty, targetAt > 0 else { return 0 }
         let title = product.displayTitle
         var createdAny = false

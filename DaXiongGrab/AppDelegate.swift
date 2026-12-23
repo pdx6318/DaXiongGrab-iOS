@@ -30,6 +30,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationDidBecomeActive(_ application: UIApplication) {
         Task { @MainActor in
+            DXStore.shared.pruneExpiredGrabLimits()
             DXScheduler.shared.ensureKeepAliveRunning()
             if DXScheduler.shared.keepAliveActive {
                 DXStore.shared.logSystem("系统", "回到前台 · 保活音频\(DXKeepAlive.shared.isPlaying ? "播放中" : "已停止")")
@@ -47,6 +48,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                      performFetchWithCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         Task { @MainActor in
             DXScheduler.shared.bootstrap()
+            DXStore.shared.pruneExpiredGrabLimits()
             await DXKeywordAlerts.shared.checkIfDue()
             await SLScheduler.shared.checkIfDue()
             DXStore.shared.save()

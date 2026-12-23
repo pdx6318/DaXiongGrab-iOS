@@ -45,8 +45,9 @@ enum DXPushPlus {
         }
     }
 
-    /// 把命中的商品拼成推送标题与正文
-    static func formatMatches(titlePrefix: String, matches: [DXAlertMatch], totalMatched: Int) -> (title: String, content: String) {
+    /// 把命中的商品拼成推送标题与正文（extraLines 用于附加自动定时结果等说明）
+    static func formatMatches(titlePrefix: String, matches: [DXAlertMatch], totalMatched: Int,
+                              extraLines: [String] = []) -> (title: String, content: String) {
         let head = matches.first?.title ?? ""
         let title: String
         if matches.count <= 1 {
@@ -62,6 +63,10 @@ enum DXPushPlus {
             lines.append("\(idx + 1). \(m.title)")
             let time = m.startAtMs > 0 ? DXConfig.formatProductStart(m.startAtMs) : "待定"
             lines.append("   开始时间：\(time)（命中：\(m.keyword)）")
+        }
+        if !extraLines.isEmpty {
+            lines.append("")
+            lines.append(contentsOf: extraLines)
         }
         lines.append("")
         lines.append("—— 来自抢购助手 · 关键词提醒（大熊 / 石榴）")
@@ -231,28 +236,60 @@ final class DXKeywordAlerts {
         st.lastCheckAt = now
         st.lastMatches = Array(matches.prefix(30))
         st.lastCheckSummary = "\(summaryParts.joined(separator: " · ")) · 命中 \(matches.count) 个 · 新 \(fresh.count) 个"
-        DXStore.shared.alertSettings = st
-        DXStore.shared.save()
         DXStore.shared.logSystem("提醒", "关键词\(manual ? "手动检测" : "定时检测")：\(st.lastCheckSummary)")
 
+        // 命中关键词后自动定时抢购（大熊 / 石榴，按设置里勾选的参与账号）
+        var autoLines: [String] = []
+        if st.autoScheduleEnabled && !matches.isEmpty {
+            let handled = Set(st.autoHandledIds)
+            let pendingAuto = matches.filter { !handled.contains($0.tId) }
+            if pendingAuto.isEmpty {
+                DXStore.shared.logSystem("提醒", "自动定时：本轮命中商品此前都已处理过，无需重复定时")
+            } else if st.autoDXAccountIDs.isEmpty && st.autoSLAccountIDs.isEmpty {
+                DXStore.shared.logSystem("提醒", "自动定时已开启，但尚未选择参与账号，已跳过（请到设置勾选大熊 / 石榴账号）")
+            } else {
+                let auto = await runAutoSchedule(candidates: pendingAuto,
+                                                 zeroMap: sl.zeros, trialMap: sl.trials, now: now)
+                autoLines = auto.lines
+                if !auto.handledIds.isEmpty {
+                    var all = Set(st.autoHandledIds)
+                    all.formUnion(auto.handledIds)
+                    let sorted = all.sorted()
+                    st.autoHandledIds = sorted.count > 600 ? Array(sorted.suffix(600)) : sorted
+                }
+            }
+        }
+        DXStore.shared.alertSettings = st
+        DXStore.shared.save()
+
         let hadError = dxFailed || !sl.ok
-        if !toSend.isEmpty {
-            DXNotifications.shared.notifyKeywordMatches(toSend, totalMatched: matches.count, keywords: keywords)
+        let autoTail = autoLines.isEmpty ? "" : "，已自动定时 \(autoLines.count) 项"
+        // 有新的自动定时结果但商品此前已提醒过时，也补发一次通知/微信推送，确保自动定时结果能到微信
+        let notifyList = (toSend.isEmpty && !autoLines.isEmpty) ? Array(matches.prefix(30)) : toSend
+        if !notifyList.isEmpty {
+            DXNotifications.shared.notifyKeywordMatches(notifyList, totalMatched: matches.count,
+                                                        keywords: keywords, autoLines: autoLines)
             let token = st.pushplusToken.trimmingCharacters(in: .whitespacesAndNewlines)
             if !token.isEmpty {
-                let text = DXPushPlus.formatMatches(titlePrefix: "关键词提醒", matches: toSend, totalMatched: matches.count)
+                var extra: [String] = []
+                if !autoLines.isEmpty {
+                    extra.append("🤖 已自动定时抢购：")
+                    for line in autoLines { extra.append("• \(line)") }
+                }
+                let text = DXPushPlus.formatMatches(titlePrefix: "关键词提醒", matches: notifyList,
+                                                    totalMatched: matches.count, extraLines: extra)
                 let res = await DXPushPlus.send(token: token, title: text.title, content: text.content)
                 var latest = DXStore.shared.alertSettings
-                latest.lastPushAt = DXClock.shared.nowServerMs()
+                latest.lastPushAt = DXClock.nowServerMs()
                 latest.lastPushResult = res.ok ? "推送成功：\(res.message)" : "推送失败：\(res.message)"
                 DXStore.shared.alertSettings = latest
                 DXStore.shared.save()
-                DXStore.shared.logSystem("提醒", "PushPlus \(res.ok ? "推送成功" : "推送失败")：\(res.message)（\(toSend.count) 个商品）")
+                DXStore.shared.logSystem("提醒", "PushPlus \(res.ok ? "推送成功" : "推送失败")：\(res.message)（\(notifyList.count) 个商品\(autoTail)）")
                 if manual {
-                    toast = (res.ok ? "命中 \(matches.count) 个商品，已发通知并推送微信" : "命中 \(matches.count) 个商品，本地通知已发，但 PushPlus 推送失败：\(res.message)")
+                    toast = (res.ok ? "命中 \(matches.count) 个商品，已发通知并推送微信\(autoTail)" : "命中 \(matches.count) 个商品，本地通知已发，但 PushPlus 推送失败：\(res.message)\(autoTail)")
                 }
             } else if manual {
-                toast = "命中 \(matches.count) 个商品，已发本地通知（未配置 PushPlus，未推送微信）"
+                toast = "命中 \(matches.count) 个商品，已发本地通知（未配置 PushPlus，未推送微信）\(autoTail)"
             }
         } else if manual {
             if matches.isEmpty {
@@ -263,32 +300,192 @@ final class DXKeywordAlerts {
         }
     }
 
+    // MARK: - 命中后自动定时
+
+    private struct SLKeywordScan {
+        var matches: [DXAlertMatch] = []
+        var present: Set<String> = []
+        var zeros: [String: SLZeroProduct] = [:]
+        var trials: [String: SLTrialProduct] = [:]
+        var ok: Bool = false
+    }
+
+    /// 对尚未处理过的命中商品，按设置里选择的大熊 / 石榴账号自动定时抢购。
+    /// 返回展示/推送用文案与已处理商品 tId（避免每半小时重复定时）。
+    private func runAutoSchedule(candidates: [DXAlertMatch],
+                                 zeroMap: [String: SLZeroProduct],
+                                 trialMap: [String: SLTrialProduct],
+                                 now: Int64) async -> (lines: [String], handledIds: [String]) {
+        let settings = DXStore.shared.alertSettings
+        let dxStore = DXStore.shared
+        let slStore = SLStore.shared
+        var lines: [String] = []
+        var handled: [String] = []
+
+        // 大熊：即将开始且还没到点的商品，给勾选的大熊账号定时（开抢前 3 秒）
+        let dxMatches = candidates.filter { !$0.isShiLiu }
+        if !dxMatches.isEmpty {
+            let dxIDs = settings.autoDXIDs
+            let dxAccounts = dxStore.accounts.filter {
+                dxIDs.contains($0.id) && $0.hasSession && !$0.state.isActive
+                    && dxStore.grabLimit(accountID: $0.id) == nil
+            }
+            if dxAccounts.isEmpty {
+                dxStore.logSystem("提醒", "自动定时：大熊命中 \(dxMatches.count) 个商品，但没有可用的大熊账号（未勾选 / 未登录 / 任务中 / 抢购受限），已跳过")
+            } else {
+                for m in dxMatches {
+                    handled.append(m.tId)
+                    guard m.startAtMs > 0 else {
+                        dxStore.logSystem("提醒", "自动定时跳过：大熊「\(m.title)」缺少开抢时间")
+                        continue
+                    }
+                    guard m.startAtMs - DXConfig.earlyMs > now + 200 else {
+                        dxStore.logSystem("提醒", "自动定时跳过：大熊「\(m.title)」已到点或即将开抢")
+                        continue
+                    }
+                    let product = Product(tId: m.tId, paId: 0, title: m.title, imgUrl: "",
+                                          price: 0, currentPrice: 0, sellType: 2,
+                                          startAtMs: m.startAtMs, startRaw: "",
+                                          taskCount: -1, remainCount: -1, isRemain: true)
+                    // 并发用各账号 Cookie 校验该商品对账号是否可见（站点受限账号看不到也抢不了）
+                    var visByID: [UUID: DXProductVisibility] = [:]
+                    await withTaskGroup(of: (UUID, DXProductVisibility).self) { group in
+                        for acc in dxAccounts {
+                            let session = acc.session
+                            let pid = m.tId
+                            let title = m.title
+                            group.addTask {
+                                let vis = await DXAPI.checkProductVisibility(session: session, productID: pid,
+                                                                             title: title, sellType: 2)
+                                return (acc.id, vis)
+                            }
+                        }
+                        for await (aid, vis) in group { visByID[aid] = vis }
+                    }
+                    var scheduledNames: [String] = []
+                    var skipped: [String] = []
+                    for acc in dxAccounts {
+                        let name = dxStore.displayName(acc)
+                        switch visByID[acc.id] ?? .unknown {
+                        case .visible:
+                            guard let latest = dxStore.account(acc.id), latest.hasSession,
+                                  !latest.state.isActive, dxStore.grabLimit(accountID: acc.id) == nil else { continue }
+                            DXScheduler.shared.schedule(accountID: acc.id, product: product)
+                            // schedule 内还会再校验限制；确认确实写入定时任务
+                            if dxStore.job(for: acc.id)?.productID == product.tId {
+                                scheduledNames.append(name)
+                            }
+                        case .restricted:
+                            skipped.append("\(name)看不到该商品（账号受限）")
+                        case .invalidSession:
+                            skipped.append("\(name)登录已过期")
+                        case .unknown:
+                            skipped.append("\(name)检测失败")
+                        }
+                    }
+                    if !scheduledNames.isEmpty {
+                        let line = "大熊「\(m.title)」\(DXConfig.formatProductStart(m.startAtMs)) 开抢：\(scheduledNames.joined(separator: "、"))"
+                        lines.append(line)
+                        dxStore.logSystem("提醒", "🤖 自动定时成功：\(line)")
+                    }
+                    if !skipped.isEmpty {
+                        dxStore.logSystem("提醒", "自动定时未参与：大熊「\(m.title)」— \(skipped.joined(separator: "；"))")
+                    }
+                    if scheduledNames.isEmpty && skipped.isEmpty {
+                        dxStore.logSystem("提醒", "自动定时未成功：大熊「\(m.title)」没有可用账号")
+                    }
+                }
+            }
+        }
+
+        // 石榴：0 元抢购（按整点偏移预约下一波）/ 试用（state=4 即将开始按开放时间定时）
+        let zeroMatches = candidates.filter { $0.tId.hasPrefix("sl:zero:") }
+        let trialMatches = candidates.filter { $0.tId.hasPrefix("sl:trial:") }
+        if !zeroMatches.isEmpty || !trialMatches.isEmpty {
+            let slIDs = settings.autoSLIDs
+            let slAccounts = slStore.accounts.filter { slIDs.contains($0.id) && $0.isReady }
+            if slAccounts.isEmpty {
+                dxStore.logSystem("提醒", "自动定时：石榴命中 \(zeroMatches.count + trialMatches.count) 个商品，但没有可用的石榴账号（未勾选 / 未就绪），已跳过")
+            } else {
+                let ids = slAccounts.map { $0.id }
+                let names = slAccounts.map { slStore.displayName($0) }.joined(separator: "、")
+                let probe = slAccounts.first
+
+                for m in zeroMatches {
+                    guard let p = zeroMap[m.tId] else { continue }
+                    handled.append(m.tId)
+                    let d = await SLAPI.fetchActivityDetail(session: probe?.session, userId: probe?.serverId ?? 0,
+                                                            activityId: p.id)
+                    guard d.ok else {
+                        dxStore.logSystem("提醒", "自动定时失败：石榴0元「\(p.displayTitle)」详情获取失败（\(d.message)）")
+                        continue
+                    }
+                    if d.state == 7 || d.state == 8 {
+                        dxStore.logSystem("提醒", "自动定时跳过：石榴0元「\(p.displayTitle)」已结束")
+                        continue
+                    }
+                    guard d.countDown > 0 else {
+                        dxStore.logSystem("提醒", "自动定时跳过：石榴0元「\(p.displayTitle)」当前没有下一波倒计时（可能已开抢，请手动查看）")
+                        continue
+                    }
+                    if let msg = SLScheduler.shared.reserveGrab(product: p, detail: d,
+                                                                offsetSec: slStore.grabOffsetSec, accountIDs: ids) {
+                        let target = SLConfig.computeTarget(detail: d, offsetSec: slStore.grabOffsetSec, fallbackNow: now)
+                        let line = "石榴0元「\(p.displayTitle)」\(SLConfig.fullDateTime(target)) 发起：\(names)"
+                        lines.append(line)
+                        dxStore.logSystem("提醒", "🤖 自动定时成功：\(line)（\(msg)）")
+                    } else {
+                        dxStore.logSystem("提醒", "自动定时失败：石榴0元「\(p.displayTitle)」预约未成功（时间已过或无可用账号）")
+                    }
+                }
+
+                for m in trialMatches {
+                    guard let p = trialMap[m.tId], p.state == 4 else { continue }
+                    handled.append(m.tId)
+                    let target = await SLScheduler.shared.upcomingScheduleAt(for: p)
+                    guard target > 0 else {
+                        dxStore.logSystem("提醒", "自动定时失败：石榴试用「\(p.displayTitle)」无法计算开放时间")
+                        continue
+                    }
+                    let count = SLScheduler.shared.scheduleTrialUpcoming(product: p, targetAt: target, accountIDs: ids)
+                    if count > 0 {
+                        let line = "石榴试用「\(p.displayTitle)」\(SLConfig.fullDateTime(target)) 自动申请：\(names)"
+                        lines.append(line)
+                        dxStore.logSystem("提醒", "🤖 自动定时成功：\(line)")
+                    } else {
+                        dxStore.logSystem("提醒", "自动定时失败：石榴试用「\(p.displayTitle)」没有可用账号")
+                    }
+                }
+            }
+        }
+        return (lines, handled)
+    }
+
     /// 扫描石榴模块：0 元抢购（有库存 / 即将上线 / 即将开抢 / 还有机会）与试用（state=4 即将开始）
-    private func scanShiLiu(keywords: [String], now: Int64) async -> (matches: [DXAlertMatch], present: Set<String>, ok: Bool) {
+    private func scanShiLiu(keywords: [String], now: Int64) async -> SLKeywordScan {
         let store = SLStore.shared
         let acc = store.accounts.first(where: { $0.hasSession })
         let session = acc?.session
         let uid = acc?.serverId ?? 0
-        var matches: [DXAlertMatch] = []
-        var present = Set<String>()
-        var ok = false
+        var scan = SLKeywordScan()
 
         // 0元抢购
         var page = 1
         while page <= 8 {
             guard let res = try? await SLAPI.fetchZeroList(session: session, userId: uid, pageIndex: page, pageSize: 100, states: nil) else { break }
-            ok = true
+            scan.ok = true
             for p in res.items {
                 guard p.state != 7 && p.state != 8 else { continue }
                 let nextAt = store.nextAt(of: p.id, now: now)
                 let active = (p.state == 5 && p.stock > 0) || p.state == 4 || p.state == 6 || nextAt > 0
                 guard active else { continue }
                 let tId = "sl:zero:\(p.id)"
-                present.insert(tId)
+                scan.present.insert(tId)
+                scan.zeros[tId] = p
                 let lower = p.displayTitle.lowercased()
                 if let kw = keywords.first(where: { lower.contains($0.lowercased()) }) {
-                    matches.append(DXAlertMatch(tId: tId, title: "[石榴0元] \(p.displayTitle)",
-                                                startAtMs: nextAt, keyword: kw, module: "sl"))
+                    scan.matches.append(DXAlertMatch(tId: tId, title: "[石榴0元] \(p.displayTitle)",
+                                                     startAtMs: nextAt, keyword: kw, module: "sl"))
                 }
             }
             if res.items.count < 100 || page * 100 >= res.total { break }
@@ -299,20 +496,21 @@ final class DXKeywordAlerts {
         page = 1
         while page <= 8 {
             guard let res = try? await SLAPI.fetchTrialList(session: session, pageIndex: page, pageSize: 100) else { break }
-            ok = true
+            scan.ok = true
             for p in res.items {
                 guard p.state == 4 else { continue }
                 let tId = "sl:trial:\(p.id)"
-                present.insert(tId)
+                scan.present.insert(tId)
+                scan.trials[tId] = p
                 let lower = p.displayTitle.lowercased()
                 if let kw = keywords.first(where: { lower.contains($0.lowercased()) }) {
-                    matches.append(DXAlertMatch(tId: tId, title: "[石榴试用] \(p.displayTitle)",
-                                                startAtMs: 0, keyword: kw, module: "sl"))
+                    scan.matches.append(DXAlertMatch(tId: tId, title: "[石榴试用] \(p.displayTitle)",
+                                                     startAtMs: 0, keyword: kw, module: "sl"))
                 }
             }
             if res.items.count < 100 || page * 100 >= res.total { break }
             page += 1
         }
-        return (matches, present, ok)
+        return scan
     }
 }

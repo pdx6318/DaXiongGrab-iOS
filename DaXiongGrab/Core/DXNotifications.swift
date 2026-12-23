@@ -97,6 +97,9 @@ final class DXNotifications {
         case .error(let msg):
             title = "\(accountName) · 任务异常"
             body = msg
+        case .accountLimit(let limit):
+            title = "\(accountName) · 近30天抢购已达上限"
+            body = "\(limit.message)\n该账号在 \(limit.untilDateText) 前不参与抢购/定时/自动定时"
         }
 
         let isSuccessResult: Bool
@@ -149,7 +152,8 @@ final class DXNotifications {
     // MARK: - 关键词提醒
 
     /// 关键词命中的「即将开始」商品：本地通知（附小熊图标）
-    func notifyKeywordMatches(_ matches: [DXAlertMatch], totalMatched: Int, keywords: [String]) {
+    func notifyKeywordMatches(_ matches: [DXAlertMatch], totalMatched: Int, keywords: [String],
+                              autoLines: [String] = []) {
         guard let first = matches.first else { return }
         let content = UNMutableNotificationContent()
         if matches.count == 1 {
@@ -164,6 +168,9 @@ final class DXNotifications {
         }
         if matches.count > 5 {
             lines.append("…共 \(totalMatched) 个，关键词：\(keywords.joined(separator: "、"))")
+        }
+        if !autoLines.isEmpty {
+            lines.append("🤖 已自动定时：\(autoLines.prefix(3).joined(separator: "；"))")
         }
         content.body = lines.joined(separator: "\n")
         content.sound = .default

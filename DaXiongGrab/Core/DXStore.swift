@@ -9,6 +9,8 @@ private struct DXSnapshot: Codable {
     var systemLogs: [LogLine]? = nil
     var keepAliveEnabled: Bool = true
     var alertSettings: DXAlertSettings?
+    /// 账号近30天抢购上限（key = 账号 UUID 字符串），旧版数据缺失时为空
+    var grabLimits: [String: DXGrabLimit]?
 }
 
 /// 全局状态：账号、定时任务、运行日志持久化到 Documents/dx_state.json。
@@ -25,6 +27,8 @@ final class DXStore {
     var keepAliveEnabled: Bool = true
     /// 关键词提醒配置
     var alertSettings: DXAlertSettings = DXAlertSettings()
+    /// 近30天抢购上限：账号 UUID 字符串 → 限制信息
+    var grabLimits: [String: DXGrabLimit] = [:]
     /// 每秒刷新，驱动倒计时与状态文案
     var nowServerMs: Int64 = DXClock.shared.nowServerMs()
 
@@ -57,6 +61,11 @@ final class DXStore {
         keepAliveEnabled = snap.keepAliveEnabled
         alertSettings = snap.alertSettings ?? DXAlertSettings()
         systemLogs = snap.systemLogs ?? []
+        let now = DXClock.shared.nowServerMs()
+        grabLimits = (snap.grabLimits ?? [:]).filter { $0.value.untilMs > now }
+        // 清理已不存在账号的限制记录
+        let validIDs = Set(accounts.map { $0.id.uuidString })
+        grabLimits = grabLimits.filter { validIDs.contains($0.key) }
         // 兼容旧版本：把混在大熊日志里的「提醒 / 前后台系统」日志迁移到系统日志
         var dxLogs: [LogLine] = []
         var movedSystem: [LogLine] = []
@@ -75,18 +84,62 @@ final class DXStore {
             changed = true
         }
         // 清理手机号伪装的用户名，与安卓一致：界面绝不显示手机号
-        for i in accounts.indices where DXConfig.isPhoneLike(accounts[i].name) {
-            accounts[i].name = ""
-            changed = true
+        for i in accounts.indices {
+            if DXConfig.isPhoneLike(accounts[i].name) {
+                accounts[i].name = ""
+                changed = true
+            }
+            // 限制已到期的账号恢复空闲状态
+            if accounts[i].state == .limited && grabLimits[accounts[i].id.uuidString] == nil {
+                accounts[i].state = .idle
+                accounts[i].statusNote = ""
+                changed = true
+            }
         }
         if changed { save() }
     }
 
     func save() {
         let snap = DXSnapshot(accounts: accounts, jobs: jobs, logs: logs, systemLogs: systemLogs,
-                              keepAliveEnabled: keepAliveEnabled, alertSettings: alertSettings)
+                              keepAliveEnabled: keepAliveEnabled, alertSettings: alertSettings,
+                              grabLimits: grabLimits)
         guard let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: fileURL, options: .atomic)
+    }
+
+    // MARK: - 近30天抢购上限
+
+    /// 当前生效的抢购限制（过期后自动视为恢复，不修改状态，供视图安全读取）
+    func grabLimit(accountID: UUID) -> DXGrabLimit? {
+        guard let limit = grabLimits[accountID.uuidString] else { return nil }
+        guard limit.untilMs > DXClock.shared.nowServerMs() else { return nil }
+        return limit
+    }
+
+    /// 记录账号被站点限制到 untilMs
+    func setGrabLimit(accountID: UUID, _ limit: DXGrabLimit) {
+        guard accounts.contains(where: { $0.id == accountID }) else { return }
+        grabLimits[accountID.uuidString] = limit
+        save()
+    }
+
+    /// 清除账号的抢购限制（到期后手动刷新或重新登录时调用）
+    func clearGrabLimit(accountID: UUID) {
+        if grabLimits.removeValue(forKey: accountID.uuidString) != nil { save() }
+    }
+
+    /// 清理已过期的限制记录，并把对应账号状态恢复为空闲
+    func pruneExpiredGrabLimits() {
+        let now = DXClock.shared.nowServerMs()
+        let before = grabLimits.count
+        grabLimits = grabLimits.filter { $0.value.untilMs > now }
+        var changed = grabLimits.count != before
+        for i in accounts.indices where accounts[i].state == .limited && grabLimits[accounts[i].id.uuidString] == nil {
+            accounts[i].state = .idle
+            accounts[i].statusNote = ""
+            changed = true
+        }
+        if changed { save() }
     }
 
     func log(_ account: String, _ text: String) {
@@ -146,6 +199,7 @@ final class DXStore {
     func deleteAccount(_ id: UUID) {
         DXScheduler.shared.cancelJob(accountID: id)
         accounts.removeAll { $0.id == id }
+        grabLimits.removeValue(forKey: id.uuidString)
         save()
     }
 

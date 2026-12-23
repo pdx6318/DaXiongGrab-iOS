@@ -19,6 +19,22 @@ struct SLAccountSheet: View {
 
     private var isEditing: Bool { editing != nil }
 
+    private var trimmedRemark: String {
+        remark.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 编辑已有账号时，是否只修改了备注（手机号/密码/账号ID/Cookie/登录方式都没变）
+    private var remarkOnlyChanged: Bool {
+        guard let e = editing else { return false }
+        guard trimmedRemark != e.remark.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        let sid = e.serverId > 0 ? String(e.serverId) : ""
+        return phone == e.phone
+            && password == e.password
+            && accountIdText.trimmingCharacters(in: .whitespacesAndNewlines) == sid
+            && sessionText.trimmingCharacters(in: .whitespacesAndNewlines) == e.session
+            && mode == (e.hasPassword ? 0 : 1)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -92,6 +108,22 @@ struct SLAccountSheet: View {
             TextField("例如：主号 / 备用号", text: $remark)
                 .textFieldStyle(.plain)
                 .dxInput()
+            if remarkOnlyChanged {
+                Button {
+                    saveRemarkOnly()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text("仅保存备注（无需重新登录）")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(DXOutlineButton(compact: true))
+                Text("只改了备注：直接本地保存，不会重新登录或消耗请求。")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .dxCard()
     }
@@ -193,9 +225,25 @@ struct SLAccountSheet: View {
         mode = e.hasPassword ? 0 : 1
     }
 
+    /// 只修改备注时本地保存并关闭，不发起登录/校验请求
+    private func saveRemarkOnly() {
+        guard let e = editing, let idx = store.indexOf(e.id) else { return }
+        var acc = store.accounts[idx]
+        acc.remark = trimmedRemark
+        store.accounts[idx] = acc
+        store.save()
+        store.log(store.displayName(acc), "已更新备注（仅本地保存，未重新登录）")
+        dismiss()
+    }
+
     private func doPasswordLogin() async {
         message = ""
         infoMessage = ""
+        // 仅修改备注：跳过重新登录，直接保存
+        if remarkOnlyChanged {
+            saveRemarkOnly()
+            return
+        }
         let p = phone.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !p.isEmpty, !password.isEmpty else {
             message = "请输入手机号和密码"
@@ -222,6 +270,11 @@ struct SLAccountSheet: View {
     private func saveManual() async {
         message = ""
         infoMessage = ""
+        // 仅修改备注：跳过 Cookie 校验，直接本地保存
+        if remarkOnlyChanged {
+            saveRemarkOnly()
+            return
+        }
         let sidRaw = accountIdText.trimmingCharacters(in: .whitespacesAndNewlines)
         let sid0 = Int64(sidRaw) ?? 0
         guard sid0 > 0 else {

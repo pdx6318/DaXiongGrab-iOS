@@ -17,6 +17,7 @@ struct DaXiongGrabApp: App {
             case .active:
                 Task { @MainActor in
                     DXScheduler.shared.bootstrap()
+                    DXStore.shared.pruneExpiredGrabLimits()
                     await DXKeywordAlerts.shared.checkIfDue()
                     await SLScheduler.shared.checkIfDue()
                     DXStore.shared.save()

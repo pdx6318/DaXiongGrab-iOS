@@ -88,6 +88,12 @@ enum DXGrabEngine {
                             coordinator.stop(with: .sessionInvalid)
                             return
                         }
+                        if let limit = DXConfig.parseGrabLimit(usermsg: usermsg, body: body,
+                                                               now: DXClock.shared.nowServerMs()) {
+                            log("\(stamp()) ⛔ \(limit.message)（\(limit.untilDateText) 前该账号不参与抢购活动）")
+                            coordinator.stop(with: .accountLimit(limit))
+                            return
+                        }
                         if DXAPI.isSuccess(body, usermsg: usermsg) {
                             log("\(stamp()) 收到 success，已停止抢购，正在查询订单…")
                             coordinator.stop(with: .orderUnknown("抢单接口返回成功，但订单未生成，请手动确认是否抢到"),

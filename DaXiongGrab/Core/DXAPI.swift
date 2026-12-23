@@ -490,7 +490,7 @@ enum DXAPI {
     }
 
     /// 处理 JSON 字符串中的 \uXXXX 等转义
-    private static func unescape(_ s: String) -> String {
+    static func unescape(_ s: String) -> String {
         guard s.contains("\\") else { return s }
         var out = ""
         let chars = Array(s)
