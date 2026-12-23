@@ -13,6 +13,7 @@ struct KeywordAlertView: View {
     @State private var systemLogExpanded = true
     @State private var introExpanded = false
     @State private var autoExpanded = false
+    @State private var keywordsExpanded = true
 
     private var keywords: [String] { store.alertSettings.cleanedKeywords }
     private var token: String { store.alertSettings.pushplusToken }
@@ -113,57 +114,68 @@ struct KeywordAlertView: View {
 
     private var keywordsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("关键词（可设置多个）")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                Spacer()
-                Text("\(keywords.count) 个")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { keywordsExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("关键词（可设置多个）")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer()
+                    Text("\(keywords.count) 个")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                    Image(systemName: keywordsExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.textHint)
+                }
+                .contentShape(Rectangle())
             }
-            if keywords.isEmpty {
-                Text("还没有关键词。添加后，标题包含任意一个关键词的商品都会提醒。")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textHint)
-            } else {
-                // 紧凑流式排布：按内容宽度自然换行，避免网格造成的松垮零乱
-                FlowLayout(spacing: 8, lineSpacing: 8) {
-                    ForEach(keywords, id: \.self) { kw in
-                        HStack(spacing: 4) {
-                            Text(kw)
-                                .font(.footnote.weight(.medium))
-                                .foregroundStyle(AppTheme.brand)
-                                .lineLimit(1)
-                            Button {
-                                removeKeyword(kw)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(AppTheme.textHint)
+            .buttonStyle(.plain)
+            if keywordsExpanded {
+                if keywords.isEmpty {
+                    Text("还没有关键词。添加后，标题包含任意一个关键词的商品都会提醒。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textHint)
+                } else {
+                    // 紧凑流式排布：按内容宽度自然换行，避免网格造成的松垮零乱
+                    FlowLayout(spacing: 8, lineSpacing: 8) {
+                        ForEach(keywords, id: \.self) { kw in
+                            HStack(spacing: 4) {
+                                Text(kw)
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(AppTheme.brand)
+                                    .lineLimit(1)
+                                Button {
+                                    removeKeyword(kw)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(AppTheme.textHint)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(AppTheme.brandSoft)
+                            .clipShape(Capsule())
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(AppTheme.brandSoft)
-                        .clipShape(Capsule())
                     }
                 }
+                HStack(spacing: 8) {
+                    TextField("输入关键词，如：抽纸", text: $newKeyword)
+                        .textFieldStyle(.plain)
+                        .dxInput()
+                        .submitLabel(.done)
+                        .autocorrectionDisabled(true)
+                        .onSubmit { addKeyword() }
+                    Button("添加") { addKeyword() }
+                        .buttonStyle(DXPrimaryButton(compact: true))
+                }
+                Text("可用逗号一次添加多个；标题包含任一词即命中（不区分大小写）。")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
             }
-            HStack(spacing: 8) {
-                TextField("输入关键词，如：抽纸", text: $newKeyword)
-                    .textFieldStyle(.plain)
-                    .dxInput()
-                    .submitLabel(.done)
-                    .autocorrectionDisabled(true)
-                    .onSubmit { addKeyword() }
-                Button("添加") { addKeyword() }
-                    .buttonStyle(DXPrimaryButton(compact: true))
-            }
-            Text("可用逗号一次添加多个；标题包含任一词即命中（不区分大小写）。")
-                .font(.caption2)
-                .foregroundStyle(AppTheme.textHint)
         }
         .dxCard()
     }

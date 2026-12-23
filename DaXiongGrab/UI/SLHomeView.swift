@@ -68,7 +68,6 @@ struct SLHomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     statusCard
-                    seckillEntry
                     accountsSection
 
                     if !store.grabTasks.isEmpty { grabSection }
@@ -83,8 +82,11 @@ struct SLHomeView: View {
             .navigationTitle("石榴抢购")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
                     Button("试用专区") { path.append(.trialList) }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.brand)
+                    Button("抢购秒杀") { path.append(.seckill) }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(AppTheme.brand)
                 }
@@ -216,40 +218,6 @@ struct SLHomeView: View {
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.vertical, 30)
             .dxCard()
-    }
-
-    // MARK: - 抢购秒杀入口
-
-    private var seckillEntry: some View {
-        Button {
-            path.append(.seckill)
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "bolt.fill")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(AppTheme.brand)
-                    .frame(width: 34, height: 34)
-                    .background(AppTheme.brandSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("抢购秒杀")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Text("补贴价商品 · 全部 / 进行中 / 即将上线 / 还有机会")
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.78)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(AppTheme.textHint)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .dxCard()
     }
 
     // MARK: - 账号列表（可整体折叠，折叠后显示汇总）

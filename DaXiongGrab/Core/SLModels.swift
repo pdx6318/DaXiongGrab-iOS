@@ -55,10 +55,22 @@ struct SLZeroProduct: Codable, Identifiable, Equatable {
     }
     var imageURL: URL? { SLConfig.imageURL(img) }
 
-    /// 抢购秒杀（/api/Index/wxIndex）：d_price 是补贴价，r_payment 是补贴金额
+    /// 抢购秒杀（/api/Index/wxIndex）：d_price 是补贴价，r_payment 是补贴金额（原价 - 补贴金额 = 补贴价）
+    /// 站点在补贴后 0 元时 d_price 返回 "0.00"，此时补贴价就是 0，不能再回退成补贴金额
     var seckillPriceText: String {
         let d = dPrice.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !d.isEmpty && d != "0" && d != "0.00" { return d }
+        if !d.isEmpty, let dv = Double(d), dv > 0 { return d }
+        let u = uPrice.trimmingCharacters(in: .whitespacesAndNewlines)
+        let r = rPayment.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let uv = Double(u), let rv = Double(r) {
+            let val = max(0, ((uv - rv) * 100).rounded() / 100)
+            if val <= 0 { return "0" }
+            var s = String(format: "%.2f", val)
+            while s.hasSuffix("0") { s.removeLast() }
+            if s.hasSuffix(".") { s.removeLast() }
+            return s
+        }
+        if !d.isEmpty { return "0" }
         return priceText
     }
 

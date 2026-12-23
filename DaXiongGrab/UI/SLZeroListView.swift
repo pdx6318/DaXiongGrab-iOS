@@ -310,11 +310,16 @@ struct SLZeroRow: View {
         isSeckill ? product.seckillPriceText : product.priceText
     }
 
+    /// 抢购秒杀原价（划线价）：优先 u_price；u_price 缺失时用 补贴价 + 补贴金额 反推
     private var originalPriceText: String? {
         guard isSeckill else { return nil }
         let u = product.uPrice.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !u.isEmpty, let uv = Double(u), let dv = Double(product.seckillPriceText), uv > dv else { return nil }
-        return u
+        if !u.isEmpty, let uv = Double(u), let dv = Double(product.seckillPriceText), uv > dv { return u }
+        if let dv = Double(product.seckillPriceText), let rv = Double(product.rPayment), rv > 0 {
+            let uv = dv + rv
+            if uv > dv { return String(format: "%.2f", uv) }
+        }
+        return nil
     }
 
     var body: some View {
@@ -365,6 +370,9 @@ struct SLZeroRow: View {
                                 .foregroundStyle(AppTheme.brand)
                         }
                         if let orig = originalPriceText {
+                            Text("原价")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textHint)
                             Text("¥\(orig)")
                                 .font(.caption2)
                                 .foregroundStyle(AppTheme.textHint)
@@ -498,6 +506,18 @@ struct SLZeroDetailSheet: View {
         return product.priceText
     }
 
+    /// 抢购秒杀详情原价（划线价）
+    private var seckillOriginalPrice: String? {
+        guard isSeckill else { return nil }
+        let u = product.uPrice.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !u.isEmpty, let uv = Double(u), let dv = Double(product.seckillPriceText), uv > dv { return u }
+        if let dv = Double(product.seckillPriceText), let rv = Double(product.rPayment), rv > 0 {
+            let uv = dv + rv
+            if uv > dv { return String(format: "%.2f", uv) }
+        }
+        return nil
+    }
+
     private var canGrabNow: Bool {
         guard let d = detail, d.ok else { return false }
         return d.state == 5 && d.stock > 0
@@ -586,6 +606,15 @@ struct SLZeroDetailSheet: View {
                         Text("补贴价")
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(AppTheme.brand)
+                        if let orig = seckillOriginalPrice {
+                            Text("原价")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textHint)
+                            Text("¥\(orig)")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textHint)
+                                .strikethrough()
+                        }
                     }
                 }
                 Text("商品ID \(product.id)")
