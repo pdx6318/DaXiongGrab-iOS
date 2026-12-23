@@ -17,7 +17,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         Task { @MainActor in
             DXScheduler.shared.ensureKeepAliveRunning()
             if DXScheduler.shared.keepAliveActive {
-                DXStore.shared.log("系统", "进入后台 · 保活音频\(DXKeepAlive.shared.isPlaying ? "播放中" : "未播放")")
+                DXStore.shared.logSystem("系统", "进入后台 · 保活音频\(DXKeepAlive.shared.isPlaying ? "播放中" : "未播放")")
             }
         }
         guard backgroundTask == .invalid else { return }
@@ -32,7 +32,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         Task { @MainActor in
             DXScheduler.shared.ensureKeepAliveRunning()
             if DXScheduler.shared.keepAliveActive {
-                DXStore.shared.log("系统", "回到前台 · 保活音频\(DXKeepAlive.shared.isPlaying ? "播放中" : "已停止")")
+                DXStore.shared.logSystem("系统", "回到前台 · 保活音频\(DXKeepAlive.shared.isPlaying ? "播放中" : "已停止")")
             }
             await DXKeywordAlerts.shared.checkIfDue()
             await SLScheduler.shared.checkIfDue()

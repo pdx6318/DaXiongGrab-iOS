@@ -210,7 +210,7 @@ final class DXKeywordAlerts {
             st.lastCheckSummary = "检测失败：\(msg)"
             DXStore.shared.alertSettings = st
             DXStore.shared.save()
-            DXStore.shared.log("提醒", "\(DXClock.shared.stamp()) 关键词检测失败：\(msg)")
+            DXStore.shared.logSystem("提醒", "关键词检测失败：\(msg)")
             if manual { toast = "检测失败：\(msg)" }
             return
         }
@@ -233,7 +233,7 @@ final class DXKeywordAlerts {
         st.lastCheckSummary = "\(summaryParts.joined(separator: " · ")) · 命中 \(matches.count) 个 · 新 \(fresh.count) 个"
         DXStore.shared.alertSettings = st
         DXStore.shared.save()
-        DXStore.shared.log("提醒", "\(DXClock.shared.stamp()) 关键词\(manual ? "手动检测" : "定时检测")：\(st.lastCheckSummary)")
+        DXStore.shared.logSystem("提醒", "关键词\(manual ? "手动检测" : "定时检测")：\(st.lastCheckSummary)")
 
         let hadError = dxFailed || !sl.ok
         if !toSend.isEmpty {
@@ -247,7 +247,7 @@ final class DXKeywordAlerts {
                 latest.lastPushResult = res.ok ? "推送成功：\(res.message)" : "推送失败：\(res.message)"
                 DXStore.shared.alertSettings = latest
                 DXStore.shared.save()
-                DXStore.shared.log("提醒", "PushPlus \(res.ok ? "推送成功" : "推送失败")：\(res.message)（\(toSend.count) 个商品）")
+                DXStore.shared.logSystem("提醒", "PushPlus \(res.ok ? "推送成功" : "推送失败")：\(res.message)（\(toSend.count) 个商品）")
                 if manual {
                     toast = (res.ok ? "命中 \(matches.count) 个商品，已发通知并推送微信" : "命中 \(matches.count) 个商品，本地通知已发，但 PushPlus 推送失败：\(res.message)")
                 }

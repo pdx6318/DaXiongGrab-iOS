@@ -5,6 +5,8 @@ private struct DXSnapshot: Codable {
     var accounts: [Account] = []
     var jobs: [ScheduledJob] = []
     var logs: [LogLine] = []
+    /// 系统 / 设置日志（关键词提醒、PushPlus、前后台保活等），只在「设置」标签展示
+    var systemLogs: [LogLine]? = nil
     var keepAliveEnabled: Bool = true
     var alertSettings: DXAlertSettings?
 }
@@ -18,6 +20,8 @@ final class DXStore {
     var accounts: [Account] = []
     var jobs: [ScheduledJob] = []
     var logs: [LogLine] = []
+    /// 系统 / 设置日志，与模块运行日志分开
+    var systemLogs: [LogLine] = []
     var keepAliveEnabled: Bool = true
     /// 关键词提醒配置
     var alertSettings: DXAlertSettings = DXAlertSettings()
@@ -50,11 +54,27 @@ final class DXStore {
               let snap = try? JSONDecoder().decode(DXSnapshot.self, from: data) else { return }
         accounts = snap.accounts
         jobs = snap.jobs
-        logs = snap.logs
         keepAliveEnabled = snap.keepAliveEnabled
         alertSettings = snap.alertSettings ?? DXAlertSettings()
-        // 清理手机号伪装的用户名，与安卓一致：界面绝不显示手机号
+        systemLogs = snap.systemLogs ?? []
+        // 兼容旧版本：把混在大熊日志里的「提醒 / 前后台系统」日志迁移到系统日志
+        var dxLogs: [LogLine] = []
+        var movedSystem: [LogLine] = []
+        for line in snap.logs {
+            let isSystemLine = line.account == "提醒"
+                || (line.account == "系统" && (line.text.contains("进入后台") || line.text.contains("回到前台")))
+            if isSystemLine { movedSystem.append(line) } else { dxLogs.append(line) }
+        }
         var changed = false
+        if movedSystem.isEmpty {
+            logs = snap.logs
+        } else {
+            logs = dxLogs
+            systemLogs = movedSystem + systemLogs
+            if systemLogs.count > 600 { systemLogs.removeFirst(systemLogs.count - 600) }
+            changed = true
+        }
+        // 清理手机号伪装的用户名，与安卓一致：界面绝不显示手机号
         for i in accounts.indices where DXConfig.isPhoneLike(accounts[i].name) {
             accounts[i].name = ""
             changed = true
@@ -63,7 +83,8 @@ final class DXStore {
     }
 
     func save() {
-        let snap = DXSnapshot(accounts: accounts, jobs: jobs, logs: logs, keepAliveEnabled: keepAliveEnabled, alertSettings: alertSettings)
+        let snap = DXSnapshot(accounts: accounts, jobs: jobs, logs: logs, systemLogs: systemLogs,
+                              keepAliveEnabled: keepAliveEnabled, alertSettings: alertSettings)
         guard let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
@@ -81,6 +102,23 @@ final class DXStore {
 
     func clearLogs() {
         logs.removeAll()
+        save()
+    }
+
+    /// 系统 / 设置日志（只显示在「设置」标签）
+    func logSystem(_ account: String, _ text: String) {
+        let line = LogLine(account: account, text: text, stamp: DXClock.shared.stamp())
+        systemLogs.append(line)
+        if systemLogs.count > 600 { systemLogs.removeFirst(systemLogs.count - 600) }
+        let now = Date()
+        if now.timeIntervalSince(lastLogSave) >= 0.5 {
+            lastLogSave = now
+            save()
+        }
+    }
+
+    func clearSystemLogs() {
+        systemLogs.removeAll()
         save()
     }
 

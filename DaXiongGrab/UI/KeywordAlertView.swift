@@ -7,6 +7,9 @@ struct KeywordAlertView: View {
     @State private var newKeyword = ""
     @State private var testing = false
     @State private var pushMessage = ""
+    @State private var pushplusExpanded = false
+    @State private var editingToken = false
+    @State private var systemLogExpanded = true
 
     private var keywords: [String] { store.alertSettings.cleanedKeywords }
     private var token: String { store.alertSettings.pushplusToken }
@@ -21,7 +24,7 @@ struct KeywordAlertView: View {
                     store.save()
                     alerts.restart()
                     DXScheduler.shared.syncKeepAlive()
-                    store.log("提醒", value ? "已开启关键词提醒（每半小时检测一次）" : "已关闭关键词提醒")
+                    store.logSystem("提醒", value ? "已开启关键词提醒（每半小时检测一次）" : "已关闭关键词提醒")
                     if value { Task { await alerts.checkIfDue() } }
                 })
     }
@@ -44,6 +47,7 @@ struct KeywordAlertView: View {
                     keywordsCard
                     pushplusCard
                     statusCard
+                    systemLogCard
                 }
                 .padding()
             }
@@ -145,68 +149,153 @@ struct KeywordAlertView: View {
     // MARK: - PushPlus
 
     private var pushplusCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("PushPlus 推送加")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                Spacer()
-                Text(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未配置" : "已配置")
-                    .font(.caption)
-                    .foregroundStyle(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? AppTheme.textHint : AppTheme.state("success"))
-            }
-            Text("微信扫码登录 pushplus.plus → 复制「一对一推送」的 token 粘贴到下面。配置后命中的商品会同步推送到微信；留空则只发本机通知。")
-                .font(.caption)
-                .foregroundStyle(AppTheme.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            TextField("粘贴 PushPlus token", text: tokenBinding)
-                .textFieldStyle(.plain)
-                .dxInput()
-                .autocapitalization(.none)
-                .autocorrectionDisabled(true)
-            HStack(spacing: 8) {
-                Button {
-                    Task { await sendTestPush() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if testing { ProgressView().controlSize(.small) }
-                        Text(testing ? "发送中…" : "发送测试推送")
-                    }
+        let configured = !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    pushplusExpanded.toggle()
+                    if !pushplusExpanded { editingToken = false }
                 }
-                .buttonStyle(DXOutlineButton(compact: true))
-                .disabled(testing)
+            } label: {
+                HStack(spacing: 6) {
+                    Text("PushPlus 推送加")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer()
+                    Text(configured ? "已配置" : "未配置")
+                        .font(.caption)
+                        .foregroundStyle(configured ? AppTheme.state("success") : AppTheme.textHint)
+                    Image(systemName: pushplusExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.textHint)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
 
-                if !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button("清空 token") {
-                        var s = store.alertSettings
-                        s.pushplusToken = ""
-                        s.lastPushResult = ""
-                        store.alertSettings = s
-                        store.save()
-                        pushMessage = ""
-                    }
-                    .buttonStyle(DXSecondaryButton(compact: true))
-                }
-                Spacer(minLength: 0)
-            }
-            if !pushMessage.isEmpty {
-                Text(pushMessage)
+            if pushplusExpanded {
+                Text("微信扫码登录 pushplus.plus → 复制「一对一推送」的 token 粘贴到下面。配置后命中的商品会同步推送到微信；留空则只发本机通知。")
                     .font(.caption)
-                    .foregroundStyle(pushMessage.contains("成功") ? AppTheme.state("success") : AppTheme.state("error"))
+                    .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if !store.alertSettings.lastPushResult.isEmpty {
-                Text("上次推送：\(store.alertSettings.lastPushResult)")
-                    .font(.caption2)
-                    .foregroundStyle(AppTheme.textHint)
-            }
-            if let url = URL(string: "https://www.pushplus.plus/") {
-                Link(destination: url) {
-                    HStack(spacing: 4) {
-                        Text("打开 pushplus.plus 获取 token")
-                        Image(systemName: "arrow.up.right.square")
+                if token.isEmpty || editingToken {
+                    HStack(spacing: 8) {
+                        TextField("粘贴 PushPlus token", text: tokenBinding)
+                            .textFieldStyle(.plain)
+                            .dxInput()
+                            .autocapitalization(.none)
+                            .autocorrectionDisabled(true)
+                        if !token.isEmpty {
+                            Button("完成") { editingToken = false }
+                                .buttonStyle(DXOutlineButton(compact: true))
+                        }
                     }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(AppTheme.brand)
+                } else {
+                    HStack(spacing: 8) {
+                        Text(String(repeating: "*", count: min(max(token.count, 8), 24)))
+                            .font(.subheadline.monospaced())
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .dxInput()
+                        Button("修改") { editingToken = true }
+                            .buttonStyle(DXOutlineButton(compact: true))
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button {
+                        Task { await sendTestPush() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if testing { ProgressView().controlSize(.small) }
+                            Text(testing ? "发送中…" : "发送测试推送")
+                        }
+                    }
+                    .buttonStyle(DXOutlineButton(compact: true))
+                    .disabled(testing)
+
+                    if configured {
+                        Button("清空 token") {
+                            var s = store.alertSettings
+                            s.pushplusToken = ""
+                            s.lastPushResult = ""
+                            store.alertSettings = s
+                            store.save()
+                            pushMessage = ""
+                            editingToken = false
+                        }
+                        .buttonStyle(DXSecondaryButton(compact: true))
+                    }
+                    Spacer(minLength: 0)
+                }
+                if !pushMessage.isEmpty {
+                    Text(pushMessage)
+                        .font(.caption)
+                        .foregroundStyle(pushMessage.contains("成功") ? AppTheme.state("success") : AppTheme.state("error"))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if !store.alertSettings.lastPushResult.isEmpty {
+                    Text("上次推送：\(store.alertSettings.lastPushResult)")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textHint)
+                }
+                if let url = URL(string: "https://www.pushplus.plus/") {
+                    Link(destination: url) {
+                        HStack(spacing: 4) {
+                            Text("打开 pushplus.plus 获取 token")
+                            Image(systemName: "arrow.up.right.square")
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppTheme.brand)
+                    }
+                }
+            }
+        }
+        .dxCard()
+    }
+
+    // MARK: - 系统日志
+
+    private var systemLogCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button(systemLogExpanded ? "系统日志 ▾" : "系统日志 ▴") {
+                    withAnimation { systemLogExpanded.toggle() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.textPrimary)
+                Spacer()
+                Button("清空") { store.clearSystemLogs() }
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+            }
+            if systemLogExpanded {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            if store.systemLogs.isEmpty {
+                                Text("暂无系统日志。关键词提醒检测、PushPlus 推送与前后台保活状态会记录在这里。")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textHint)
+                            } else {
+                                ForEach(store.systemLogs) { line in
+                                    Text("\(line.stamp) [\(line.account)] \(line.text)")
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(AppTheme.logText)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .id(line.id)
+                                }
+                            }
+                        }
+                        .padding(10)
+                    }
+                    .frame(height: 200)
+                    .background(AppTheme.logBG)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .onChange(of: store.systemLogs.count) { _, _ in
+                        if let last = store.systemLogs.last {
+                            withAnimation(.none) { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                    }
                 }
             }
         }
@@ -333,7 +422,7 @@ struct KeywordAlertView: View {
         store.save()
         newKeyword = ""
         if added > 0 {
-            store.log("提醒", "已添加关键词（共 \(s.cleanedKeywords.count) 个）：\(s.cleanedKeywords.joined(separator: "、"))")
+            store.logSystem("提醒", "已添加关键词（共 \(s.cleanedKeywords.count) 个）：\(s.cleanedKeywords.joined(separator: "、"))")
             alerts.restart()
             DXScheduler.shared.syncKeepAlive()
             Task { await alerts.checkIfDue() }
@@ -346,7 +435,7 @@ struct KeywordAlertView: View {
         s.keywords = s.cleanedKeywords
         store.alertSettings = s
         store.save()
-        store.log("提醒", "已删除关键词：\(kw)（剩余 \(s.cleanedKeywords.count) 个）")
+        store.logSystem("提醒", "已删除关键词：\(kw)（剩余 \(s.cleanedKeywords.count) 个）")
         alerts.restart()
         DXScheduler.shared.syncKeepAlive()
     }
@@ -371,6 +460,6 @@ struct KeywordAlertView: View {
         s.lastPushResult = res.ok ? "推送成功：\(res.message)" : "推送失败：\(res.message)"
         store.alertSettings = s
         store.save()
-        store.log("提醒", "PushPlus 测试推送\(res.ok ? "成功" : "失败")：\(res.message)")
+        store.logSystem("提醒", "PushPlus 测试推送\(res.ok ? "成功" : "失败")：\(res.message)")
     }
 }

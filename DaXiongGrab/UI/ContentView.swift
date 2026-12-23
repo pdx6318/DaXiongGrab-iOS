@@ -199,7 +199,7 @@ struct ContentView: View {
             Spacer(minLength: 4)
             Button("+ 添加账号") {
                 store.addAccount()
-                store.log("系统", "已添加账号")
+                store.log("账号", "已添加账号")
             }
             .buttonStyle(DXPrimaryButton(compact: true))
         }
@@ -283,7 +283,7 @@ struct RootTabView: View {
     var body: some View {
         TabView(selection: $selectedTab) {
             ContentView()
-                .tabItem { Label("抢购", systemImage: "flame.fill") }
+                .tabItem { Label("大熊抢购", systemImage: "flame.fill") }
                 .tag(0)
             SLHomeView()
                 .tabItem { Label("石榴抢购", systemImage: "bag.fill") }

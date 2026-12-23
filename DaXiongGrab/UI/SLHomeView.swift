@@ -74,6 +74,7 @@ struct SLHomeView: View {
                                 onEdit: { editingAccount = store.account(acc.id) },
                                 onMine: { path.append(.pending(accountID: acc.id, kind: "mine", orderId: "")) },
                                 onOrders: { path.append(.pending(accountID: acc.id, kind: "order", orderId: "")) },
+                                onOpenZero: { path.append(.zeroList) },
                                 onDelete: { store.deleteAccount(acc.id) }
                             )
                         }
@@ -218,20 +219,12 @@ struct SLHomeView: View {
     }
 
     private var emptyAccountsCard: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "person.crop.circle.badge.plus")
-                .font(.title2)
-                .foregroundStyle(AppTheme.brand.opacity(0.7))
-            Text("暂无石榴账号，点击「+ 添加账号」创建")
-                .font(.subheadline)
-                .foregroundStyle(AppTheme.textHint)
-            Text("推荐手机号密码登录；登录后即可申请试用、预约 0 元抢购")
-                .font(.caption2)
-                .foregroundStyle(AppTheme.textHint)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 22)
-        .dxCard()
+        Text("暂无账号，点击「+ 添加账号」创建")
+            .font(.subheadline)
+            .foregroundStyle(AppTheme.textHint)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 30)
+            .dxCard()
     }
 
     private func pendingOrdersEntry(accountID: UUID) -> some View {
@@ -416,55 +409,64 @@ struct SLAccountRow: View {
     var onEdit: () -> Void
     var onMine: () -> Void
     var onOrders: () -> Void
+    var onOpenZero: () -> Void
     var onDelete: () -> Void
 
+    @Bindable private var store = SLStore.shared
+    @State private var collapsed: Bool
     @State private var confirmDelete = false
 
+    init(account: SLAccount,
+         displayName: String,
+         onEdit: @escaping () -> Void,
+         onMine: @escaping () -> Void,
+         onOrders: @escaping () -> Void,
+         onOpenZero: @escaping () -> Void,
+         onDelete: @escaping () -> Void) {
+        self.account = account
+        self.displayName = displayName
+        self.onEdit = onEdit
+        self.onMine = onMine
+        self.onOrders = onOrders
+        self.onOpenZero = onOpenZero
+        self.onDelete = onDelete
+        _collapsed = State(initialValue: UserDefaults.standard.bool(forKey: "sl_collapsed_\(account.id.uuidString)"))
+    }
+
+    private var now: Int64 { store.nowServerMs }
+
+    private var nextTask: (targetAt: Int64, title: String)? {
+        let current = now
+        var best: (Int64, String)?
+        for t in store.grabTasks where t.accountIDs.contains(account.id) && t.targetAt > current {
+            if best == nil || t.targetAt < best!.0 { best = (t.targetAt, t.displayTitle) }
+        }
+        for j in store.trialJobs where j.accountIDs.contains(account.id) && j.targetAt > current {
+            if best == nil || j.targetAt < best!.0 { best = (j.targetAt, j.displayTitle) }
+        }
+        guard let b = best else { return nil }
+        return (targetAt: b.0, title: b.1)
+    }
+
+    private var isActive: Bool { nextTask != nil }
+
+    private var stateText: String {
+        if let t = nextTask { return "定时中 \(SLConfig.clock(t.targetAt))" }
+        if account.isReady { return "空闲" }
+        return account.statusText
+    }
+
+    private var stateColorName: String {
+        if isActive { return "info" }
+        if account.isReady { return "idle" }
+        return "warn"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(AppTheme.state(account.statusColorName))
-                    .frame(width: 8, height: 8)
-                Text(displayName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .lineLimit(1)
-                Text(account.statusText)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(AppTheme.state(account.statusColorName))
-                Spacer(minLength: 2)
-                Button("我的 ›") { onMine() }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(account.isReady ? AppTheme.brand : AppTheme.textHint)
-                    .buttonStyle(.plain)
-                    .disabled(!account.isReady)
-                Button("领取 ›") { onOrders() }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(account.isReady ? AppTheme.brand : AppTheme.textHint)
-                    .buttonStyle(.plain)
-                    .disabled(!account.isReady)
-            }
-            HStack(spacing: 6) {
-                if !accountInfo.isEmpty {
-                    Text(accountInfo)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 2)
-                Button("编辑") { onEdit() }
-                    .buttonStyle(DXOutlineButton(compact: true))
-                Button {
-                    confirmDelete = true
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textHint)
-                        .frame(width: 30, height: 34)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 10) {
+            headerRow
+            if !collapsed {
+                contentRows
             }
         }
         .dxCard()
@@ -476,12 +478,117 @@ struct SLAccountRow: View {
         }
     }
 
+    private var headerRow: some View {
+        HStack(spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { toggleCollapsed() }
+            } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(AppTheme.state(stateColorName))
+                        .frame(width: 8, height: 8)
+                    Text(displayName)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                    Text(account.hasSession ? "已登录" : "未登录")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(account.hasSession ? AppTheme.state("success") : AppTheme.state("warn"))
+                    Text(stateText)
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.state(stateColorName))
+                        .lineLimit(1)
+                    Image(systemName: collapsed ? "chevron.down" : "chevron.up")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.textHint)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 2)
+            Button("我的 ›") { onMine() }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(account.isReady ? AppTheme.brand : AppTheme.textHint)
+                .buttonStyle(.plain)
+                .disabled(!account.isReady)
+            Button("领取 ›") { onOrders() }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(account.isReady ? AppTheme.brand : AppTheme.textHint)
+                .buttonStyle(.plain)
+                .disabled(!account.isReady)
+            Button {
+                confirmDelete = true
+            } label: {
+                Image(systemName: "trash")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textHint)
+            }
+            .buttonStyle(.plain)
+            .disabled(isActive)
+        }
+    }
+
+    private var contentRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // 账号信息、编辑 与 大熊模块的商品ID、登陆 同排布局
+            HStack(spacing: 6) {
+                Text(accountInfo.isEmpty ? "未填写账号信息" : accountInfo)
+                    .font(.subheadline)
+                    .foregroundStyle(accountInfo.isEmpty ? AppTheme.textHint : AppTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 34)
+                    .background(AppTheme.inputBG)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 9)
+                            .stroke(AppTheme.inputStroke, lineWidth: 1)
+                    }
+                Button("编辑") { onEdit() }
+                    .buttonStyle(DXOutlineButton(compact: true))
+                Spacer(minLength: 0)
+            }
+
+            if let t = nextTask {
+                let left = t.targetAt - now
+                Text(left > 0 ? "还有 \(SLConfig.countdown(left)) · \(t.title)" : "即将开始…")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.state("info"))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            } else if account.isReady {
+                Button("点此去 0元抢购 / 试用 选择商品") { onOpenZero() }
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.brand)
+                    .buttonStyle(.plain)
+            } else {
+                Button("点此完善账号信息（登录 / Cookie）") { onEdit() }
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.brand)
+                    .buttonStyle(.plain)
+            }
+        }
+    }
+
     private var accountInfo: String {
         var parts: [String] = []
         if account.serverId > 0 { parts.append("ID \(account.serverId)") }
-        if !account.phone.isEmpty { parts.append(account.phone) }
+        if !account.phone.isEmpty { parts.append(Self.maskPhone(account.phone)) }
         if !account.nickname.isEmpty { parts.append(account.nickname) }
         return parts.joined(separator: " · ")
+    }
+
+    private static func maskPhone(_ phone: String) -> String {
+        guard phone.count >= 7 else { return phone }
+        return String(phone.prefix(3)) + "****" + String(phone.suffix(4))
+    }
+
+    private func toggleCollapsed() {
+        collapsed.toggle()
+        UserDefaults.standard.set(collapsed, forKey: "sl_collapsed_\(account.id.uuidString)")
     }
 }
 
