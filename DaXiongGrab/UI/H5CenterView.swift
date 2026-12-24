@@ -1,8 +1,75 @@
 import SwiftUI
 import WebKit
+import Photos
 
 private final class WebRefHolder {
     weak var webView: WKWebView?
+}
+
+/// H5 内保存图片 / 下载图片到相册的公共处理（大熊 H5 与石榴 H5 共用）。
+/// 需要 Info.plist 中的 NSPhotoLibraryAddUsageDescription（缺失时系统会直接终止 App，即保存到相册闪退）。
+enum H5MediaSaver {
+    /// 保存下载得到的本地文件：图片写入系统相册，并弹轻提示告知结果
+    static func saveDownloadedFile(at url: URL) {
+        let data = try? Data(contentsOf: url)
+        try? FileManager.default.removeItem(at: url)
+        guard let data = data, let image = UIImage(data: data) else {
+            showToast("已下载，但内容不是图片，无法保存到相册")
+            return
+        }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                showToast("无法保存：请在 设置 > 抢购助手 中允许访问相册")
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAsset(from: image)
+            }, completionHandler: { ok, error in
+                if ok {
+                    showToast("已保存到相册")
+                } else {
+                    showToast("保存失败：\(error?.localizedDescription ?? "未知错误")")
+                }
+            })
+        }
+    }
+
+    /// 轻提示（自动消失的浮层，不打断当前页面）
+    static func showToast(_ text: String) {
+        DispatchQueue.main.async {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first,
+                  let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first else { return }
+            let tag = 90210
+            window.viewWithTag(tag)?.removeFromSuperview()
+            let label = UILabel()
+            label.tag = tag
+            label.text = text
+            label.numberOfLines = 0
+            label.textAlignment = .center
+            label.font = UIFont.systemFont(ofSize: 14, weight: .medium)
+            label.textColor = .white
+            label.backgroundColor = UIColor.black.withAlphaComponent(0.84)
+            label.layer.cornerRadius = 10
+            label.layer.masksToBounds = true
+            label.alpha = 0
+            let maxW = min(window.bounds.width - 60, 300)
+            let fit = label.sizeThatFits(CGSize(width: maxW - 32, height: .greatestFiniteMagnitude))
+            let w = fit.width + 32
+            let h = fit.height + 20
+            label.frame = CGRect(x: (window.bounds.width - w) / 2, y: window.bounds.height - 150 - h, width: w, height: h)
+            window.addSubview(label)
+            UIView.animate(withDuration: 0.2) {
+                label.alpha = 1
+            } completion: { _ in
+                UIView.animate(withDuration: 0.3, delay: 1.6, options: []) {
+                    label.alpha = 0
+                } completion: { _ in
+                    label.removeFromSuperview()
+                }
+            }
+        }
+    }
 }
 
 struct H5CenterView: View {
@@ -97,6 +164,7 @@ private struct H5WebView: UIViewRepresentable {
         cfg.userContentController = contentController
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
         webRef.webView = web
         loadWithCookie(web)
@@ -130,9 +198,10 @@ private struct H5WebView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         var parent: H5WebView
         var lastReload = 0
+        private var downloadDestinations: [ObjectIdentifier: URL] = [:]
 
         init(parent: H5WebView) { self.parent = parent }
 
@@ -148,12 +217,83 @@ private struct H5WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            if let u = navigationAction.request.url, u.scheme != "http" && u.scheme != "https" {
-                UIApplication.shared.open(u)
-                decisionHandler(.cancel)
+            if let u = navigationAction.request.url {
+                let scheme = u.scheme?.lowercased() ?? ""
+                // blob: / data: 是网页生成图片（评价图、二维码等）后常见的保存链接，必须放行交给下载处理，
+                // 不能走 UIApplication.open（会被系统取消，导致「保存到相册」点了没反应）
+                let allowed = ["http", "https", "about", "blob", "data"]
+                if !allowed.contains(scheme) {
+                    UIApplication.shared.open(u)
+                    decisionHandler(.cancel)
+                    return
+                }
+                if navigationAction.shouldPerformDownload {
+                    decisionHandler(.download)
+                    return
+                }
+            }
+            decisionHandler(.allow)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            if navigationResponse.shouldPerformDownload {
+                decisionHandler(.download)
+                return
+            }
+            if let http = navigationResponse.response as? HTTPURLResponse,
+               (http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().contains("attachment") ?? false) {
+                decisionHandler(.download)
                 return
             }
             decisionHandler(.allow)
+        }
+
+        // MARK: - WKUIDelegate（target=_blank / window.open 在当前 WebView 内打开）
+
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if navigationAction.targetFrame == nil, let u = navigationAction.request.url {
+                let scheme = u.scheme?.lowercased() ?? ""
+                if ["http", "https", "about", "blob", "data"].contains(scheme) {
+                    webView.load(navigationAction.request)
+                } else {
+                    UIApplication.shared.open(u)
+                }
+            }
+            return nil
+        }
+
+        // MARK: - WKDownloadDelegate（网页下载链接：图片保存到相册）
+
+        func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+            download.delegate = self
+        }
+
+        func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+            download.delegate = self
+        }
+
+        func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                      completionHandler: @escaping (URL?) -> Void) {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("h5_downloads", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var name = suggestedFilename.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty { name = "image.png" }
+            let dest = dir.appendingPathComponent(name)
+            try? FileManager.default.removeItem(at: dest)
+            downloadDestinations[ObjectIdentifier(download)] = dest
+            completionHandler(dest)
+        }
+
+        func downloadDidFinish(_ download: WKDownload) {
+            guard let dest = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
+            H5MediaSaver.saveDownloadedFile(at: dest)
+        }
+
+        func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+            downloadDestinations.removeValue(forKey: ObjectIdentifier(download))
+            H5MediaSaver.showToast("保存失败：\(error.localizedDescription)")
         }
     }
 }

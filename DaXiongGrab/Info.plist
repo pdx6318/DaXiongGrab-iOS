@@ -40,6 +40,10 @@
 	<string>用于在锁屏和后台期间持续定位，保持定时抢购任务准点运行，不会上传或分享你的位置。</string>
 	<key>NSLocationAlwaysUsageDescription</key>
 	<string>用于在锁屏和后台期间持续定位，保持定时抢购任务准点运行，不会上传或分享你的位置。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于将网页内生成的评价图片、二维码等图片保存到系统相册。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>用于访问相册以保存网页内生成的评价图片、二维码等图片。</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

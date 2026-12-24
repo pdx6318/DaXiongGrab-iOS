@@ -124,6 +124,7 @@ private struct SLH5WebView: UIViewRepresentable {
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = true
         webRef.webView = web
         context.coordinator.load(web, session: session, userId: userId, targetURL: targetURL)
@@ -138,11 +139,12 @@ private struct SLH5WebView: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
         var parent: SLH5WebView
         var lastReload = 0
         private var loadToken = 0
         private var didFinishOnce = false
+        private var downloadDestinations: [ObjectIdentifier: URL] = [:]
 
         init(parent: SLH5WebView) { self.parent = parent }
 
@@ -253,12 +255,81 @@ private struct SLH5WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            if let u = navigationAction.request.url, u.scheme != "http" && u.scheme != "https" && u.scheme != "about" {
-                UIApplication.shared.open(u)
-                decisionHandler(.cancel)
+            if let u = navigationAction.request.url {
+                let scheme = u.scheme?.lowercased() ?? ""
+                let allowed = ["http", "https", "about", "blob", "data"]
+                if !allowed.contains(scheme) {
+                    UIApplication.shared.open(u)
+                    decisionHandler(.cancel)
+                    return
+                }
+                if navigationAction.shouldPerformDownload {
+                    decisionHandler(.download)
+                    return
+                }
+            }
+            decisionHandler(.allow)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                     decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            if navigationResponse.shouldPerformDownload {
+                decisionHandler(.download)
+                return
+            }
+            if let http = navigationResponse.response as? HTTPURLResponse,
+               (http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().contains("attachment") ?? false) {
+                decisionHandler(.download)
                 return
             }
             decisionHandler(.allow)
+        }
+
+        // MARK: - WKUIDelegate（target=_blank / window.open 在当前 WebView 内打开）
+
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if navigationAction.targetFrame == nil, let u = navigationAction.request.url {
+                let scheme = u.scheme?.lowercased() ?? ""
+                if ["http", "https", "about", "blob", "data"].contains(scheme) {
+                    webView.load(navigationAction.request)
+                } else {
+                    UIApplication.shared.open(u)
+                }
+            }
+            return nil
+        }
+
+        // MARK: - WKDownloadDelegate（网页下载的图片保存到相册）
+
+        func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+            download.delegate = self
+        }
+
+        func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+            download.delegate = self
+        }
+
+        func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                      completionHandler: @escaping (URL?) -> Void) {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("h5_downloads", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var name = suggestedFilename.trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty { name = "image.png" }
+            let dest = dir.appendingPathComponent(name)
+            try? FileManager.default.removeItem(at: dest)
+            downloadDestinations[ObjectIdentifier(download)] = dest
+            completionHandler(dest)
+        }
+
+        func downloadDidFinish(_ download: WKDownload) {
+            guard let dest = downloadDestinations.removeValue(forKey: ObjectIdentifier(download)) else { return }
+            H5MediaSaver.saveDownloadedFile(at: dest)
+        }
+
+        func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+            downloadDestinations.removeValue(forKey: ObjectIdentifier(download))
+            H5MediaSaver.showToast("保存失败：\(error.localizedDescription)")
         }
     }
 }
