@@ -255,6 +255,10 @@ final class DXScheduler {
             DXStore.shared.log(name, "无法定时：每个账号最多同时 2 个手动定时任务（已有 \(manualCount) 个），请先取消一个")
             return false
         }
+        if existing.contains(where: { $0.productID == product.tId && ($0.startServerAt == product.startAtMs || $0.targetServerAt == target) }) {
+            DXStore.shared.log(name, "无法定时：该账号在 \(DXConfig.formatClock(product.startAtMs)) 已有同一商品的定时，已跳过")
+            return false
+        }
         if existing.contains(where: { $0.targetServerAt == target }) {
             DXStore.shared.log(name, "无法定时：该账号在 \(DXConfig.formatClock(product.startAtMs)) 开抢已有定时，请换一个时间")
             return false

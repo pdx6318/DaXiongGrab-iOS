@@ -452,7 +452,19 @@ final class DXKeywordAlerts {
                             guard let latest = dxStore.account(acc.id), latest.hasSession,
                                   !latest.state.isActive, dxStore.grabLimit(accountID: acc.id) == nil else { continue }
                             let target = m.startAtMs - DXConfig.earlyMs
-                            guard !DXStore.shared.jobs(for: acc.id).contains(where: { $0.targetServerAt == target }) else { continue }
+                            let existingJobs = DXStore.shared.jobs(for: acc.id)
+                            // 已有同商品同时间的定时（手动或之前已自动定时）：跳过关键词定时，避免重复抢
+                            if existingJobs.contains(where: { $0.productID == product.tId && ($0.startServerAt == m.startAtMs || $0.targetServerAt == target) }) {
+                                let msg = "自动定时跳过：大熊「\(m.title)」\(name)已有同商品同时间定时"
+                                skipped.append("\(name)已有同商品同时间定时，跳过")
+                                dxStore.logSystem("提醒", msg)
+                                continue
+                            }
+                            if existingJobs.contains(where: { $0.targetServerAt == target }) {
+                                skipped.append("\(name)该时间已有其它定时，跳过")
+                                dxStore.logSystem("提醒", "自动定时跳过：大熊「\(m.title)」\(name)在 \(DXConfig.formatClock(target)) 已有其它定时")
+                                continue
+                            }
                             // 关键词命中 → 优先定时（priority: true，不占 2 个手动定时上限）
                             if DXScheduler.shared.schedule(accountID: acc.id, product: product, priority: true) {
                                 let n = (scheduledCount[acc.id] ?? 0) + 1
