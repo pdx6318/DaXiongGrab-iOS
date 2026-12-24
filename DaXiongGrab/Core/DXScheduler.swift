@@ -226,8 +226,10 @@ final class DXScheduler {
 
     /// 从 0元购预告列表点选商品后定时（开抢前 3 秒）。同一账号最多同时 2 条定时（按时间先后执行），
     /// 同一触发时刻不允许重复。返回是否成功加入队列。
+    /// priority = true 表示来自「关键词命中自动定时」：优先定时，不占每账号 2 个手动定时的上限，
+    /// 仍按开抢时间排序（队列内部始终按 targetServerAt 升序执行）。
     @discardableResult
-    func schedule(accountID: UUID, product: Product) -> Bool {
+    func schedule(accountID: UUID, product: Product, priority: Bool = false) -> Bool {
         guard var account = DXStore.shared.account(accountID) else { return false }
         let name = DXStore.shared.displayName(account)
         if let limit = DXStore.shared.grabLimit(accountID: accountID) {
@@ -248,8 +250,9 @@ final class DXScheduler {
         }
         let target = product.startAtMs - DXConfig.earlyMs
         let existing = DXStore.shared.jobs(for: accountID)
-        if existing.count >= 2 {
-            DXStore.shared.log(name, "无法定时：每个账号最多同时 2 个定时任务（已有 \(existing.count) 个），请先取消一个")
+        let manualCount = existing.filter { !$0.isPriority }.count
+        if !priority && manualCount >= 2 {
+            DXStore.shared.log(name, "无法定时：每个账号最多同时 2 个手动定时任务（已有 \(manualCount) 个），请先取消一个")
             return false
         }
         if existing.contains(where: { $0.targetServerAt == target }) {
@@ -271,7 +274,8 @@ final class DXScheduler {
                                productTitle: product.title,
                                targetServerAt: target,
                                durationSec: DXConfig.durationSec,
-                               createdAt: Date())
+                               createdAt: Date(),
+                               priority: priority ? true : nil)
         DXStore.shared.setJob(job)
         let queue = DXStore.shared.jobs(for: accountID)
         account.state = .scheduled
@@ -279,7 +283,11 @@ final class DXScheduler {
         DXStore.shared.updateAccount(account)
         waitingJobIDs.insert(job.id)
         DXNotifications.shared.scheduleBackup(for: job, accountName: job.label)
-        DXStore.shared.log(job.label, "已为 \(job.label) 定时：\(DXConfig.formatClock(product.startAtMs)) 开抢（提前 3 秒，\(DXConfig.formatClock(target)) 启动）· 队列 \(queue.count)/2")
+        if priority {
+            DXStore.shared.log(job.label, "已为 \(job.label) 关键词优先定时：\(DXConfig.formatClock(product.startAtMs)) 开抢（提前 3 秒，\(DXConfig.formatClock(target)) 启动）· 队列共 \(queue.count) 项")
+        } else {
+            DXStore.shared.log(job.label, "已为 \(job.label) 定时：\(DXConfig.formatClock(product.startAtMs)) 开抢（提前 3 秒，\(DXConfig.formatClock(target)) 启动）· 手动队列 \(manualCount + 1)/2")
+        }
         startWaitTask(job)
         syncKeepAlive()
         return true

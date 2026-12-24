@@ -267,6 +267,8 @@ final class DXKeywordAlerts {
             st.lastCheckSummary = "检测失败：\(msg)"
             DXStore.shared.alertSettings = st
             DXStore.shared.save()
+            // 立即检测后同样重置下次检测时间（从本次检测时刻重新计时）
+            nextCheckAt = Self.nextSlot(after: now, settings: st)
             DXStore.shared.logSystem("提醒", "关键词检测失败：\(msg)")
             if manual { toast = "检测失败：\(msg)" }
             return
@@ -313,6 +315,8 @@ final class DXKeywordAlerts {
         }
         DXStore.shared.alertSettings = st
         DXStore.shared.save()
+        // 立即检测 / 定时检测完成后：从本次检测时刻重新计算下次检测时间并立即刷新显示
+        nextCheckAt = Self.nextSlot(after: now, settings: st)
 
         let hadError = dxFailed || !sl.ok
         let autoTail = autoLines.isEmpty ? "" : "，已自动定时 \(autoLines.count) 项"
@@ -374,8 +378,15 @@ final class DXKeywordAlerts {
         var lines: [String] = []
         var handled: [String] = []
 
-        // 大熊：即将开始且还没到点的商品，给勾选的大熊账号定时（开抢前 3 秒）
+        // 大熊：关键词命中的商品优先定时，按开抢时间排序，不占每账号 2 个手动定时上限；
+        // 每个勾选的账号先用 Cookie 检测是否能抢，只自动定时可抢的前 3 个。
         let dxMatches = candidates.filter { !$0.isShiLiu }
+            .sorted { lhs, rhs in
+                let l = lhs.startAtMs == 0 ? Int64.max : lhs.startAtMs
+                let r = rhs.startAtMs == 0 ? Int64.max : rhs.startAtMs
+                if l != r { return l < r }
+                return lhs.tId < rhs.tId
+            }
         if !dxMatches.isEmpty {
             let dxIDs = settings.autoDXIDs
             let dxAccounts = dxStore.accounts.filter {
@@ -385,16 +396,34 @@ final class DXKeywordAlerts {
             if dxAccounts.isEmpty {
                 dxStore.logSystem("提醒", "自动定时：大熊命中 \(dxMatches.count) 个商品，但没有可用的大熊账号（未勾选 / 未登录 / 任务中 / 抢购受限），已跳过")
             } else {
-                for m in dxMatches {
-                    handled.append(m.tId)
+                let maxPerAccount = 3
+                var scheduledCount: [UUID: Int] = [:]
+                for acc in dxAccounts { scheduledCount[acc.id] = 0 }
+                for (idx, m) in dxMatches.enumerated() {
                     guard m.startAtMs > 0 else {
+                        handled.append(m.tId)
                         dxStore.logSystem("提醒", "自动定时跳过：大熊「\(m.title)」缺少开抢时间")
                         continue
                     }
                     guard m.startAtMs - DXConfig.earlyMs > now + 200 else {
+                        handled.append(m.tId)
                         dxStore.logSystem("提醒", "自动定时跳过：大熊「\(m.title)」已到点或即将开抢")
                         continue
                     }
+                    // 仅保留还没排满前 3 个、且当前仍可用的大熊账号
+                    let activeAccounts = dxAccounts.filter { acc in
+                        guard (scheduledCount[acc.id] ?? 0) < maxPerAccount else { return false }
+                        guard let latest = dxStore.account(acc.id) else { return false }
+                        return latest.hasSession && !latest.state.isActive
+                            && dxStore.grabLimit(accountID: acc.id) == nil
+                    }
+                    if activeAccounts.isEmpty {
+                        let rest = dxMatches[idx...].map { $0.tId }
+                        handled.append(contentsOf: rest)
+                        dxStore.logSystem("提醒", "自动定时：大熊各账号已完成可抢前 \(maxPerAccount) 个自动定时，本轮其余 \(rest.count) 个命中商品不再处理")
+                        break
+                    }
+                    handled.append(m.tId)
                     let product = Product(tId: m.tId, paId: 0, title: m.title, imgUrl: "",
                                           price: 0, currentPrice: 0, sellType: 2,
                                           startAtMs: m.startAtMs, startRaw: "",
@@ -402,7 +431,7 @@ final class DXKeywordAlerts {
                     // 并发用各账号 Cookie 校验该商品对账号是否可见（站点受限账号看不到也抢不了）
                     var visByID: [UUID: DXProductVisibility] = [:]
                     await withTaskGroup(of: (UUID, DXProductVisibility).self) { group in
-                        for acc in dxAccounts {
+                        for acc in activeAccounts {
                             let session = acc.session
                             let pid = m.tId
                             let title = m.title
@@ -416,16 +445,19 @@ final class DXKeywordAlerts {
                     }
                     var scheduledNames: [String] = []
                     var skipped: [String] = []
-                    for acc in dxAccounts {
+                    for acc in activeAccounts {
                         let name = dxStore.displayName(acc)
                         switch visByID[acc.id] ?? .unknown {
                         case .visible:
                             guard let latest = dxStore.account(acc.id), latest.hasSession,
                                   !latest.state.isActive, dxStore.grabLimit(accountID: acc.id) == nil else { continue }
-                            DXScheduler.shared.schedule(accountID: acc.id, product: product)
-                            // schedule 内还会再校验限制；确认确实写入定时任务
-                            if dxStore.job(for: acc.id)?.productID == product.tId {
-                                scheduledNames.append(name)
+                            let target = m.startAtMs - DXConfig.earlyMs
+                            guard !DXStore.shared.jobs(for: acc.id).contains(where: { $0.targetServerAt == target }) else { continue }
+                            // 关键词命中 → 优先定时（priority: true，不占 2 个手动定时上限）
+                            if DXScheduler.shared.schedule(accountID: acc.id, product: product, priority: true) {
+                                let n = (scheduledCount[acc.id] ?? 0) + 1
+                                scheduledCount[acc.id] = n
+                                scheduledNames.append("\(name)(\(n)/\(maxPerAccount))")
                             }
                         case .restricted:
                             skipped.append("\(name)看不到该商品（账号受限）")
@@ -438,12 +470,11 @@ final class DXKeywordAlerts {
                     if !scheduledNames.isEmpty {
                         let line = "大熊「\(m.title)」\(DXConfig.formatProductStart(m.startAtMs)) 开抢：\(scheduledNames.joined(separator: "、"))"
                         lines.append(line)
-                        dxStore.logSystem("提醒", "🤖 自动定时成功：\(line)")
+                        dxStore.logSystem("提醒", "🤖 自动定时成功（关键词优先）：\(line)")
                     }
-                    if !skipped.isEmpty {
+                    if !skipped.isEmpty && scheduledNames.isEmpty {
                         dxStore.logSystem("提醒", "自动定时未参与：大熊「\(m.title)」— \(skipped.joined(separator: "；"))")
-                    }
-                    if scheduledNames.isEmpty && skipped.isEmpty {
+                    } else if scheduledNames.isEmpty {
                         dxStore.logSystem("提醒", "自动定时未成功：大熊「\(m.title)」没有可用账号")
                     }
                 }

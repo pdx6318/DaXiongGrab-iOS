@@ -83,7 +83,7 @@ struct Account: Codable, Identifiable, Equatable {
 }
 
 /// 定时任务快照：应用重启 / 后台恢复后按它重建等待与本地通知。
-/// 支持同一账号最多 2 个定时（按时间先后排队），id 由账号 + 触发时间唯一确定。
+/// 手动定时每账号最多 2 个；关键词命中的优先定时（priority = true）按时间排序，不占手动 2 个上限。
 struct ScheduledJob: Codable, Identifiable, Equatable {
     var id: String { "\(accountID.uuidString)-\(targetServerAt)" }
     var accountID: UUID
@@ -94,7 +94,10 @@ struct ScheduledJob: Codable, Identifiable, Equatable {
     var targetServerAt: Int64
     var durationSec: Int
     var createdAt: Date
+    /// 是否来自「关键词命中自动定时」（优先定时，不占每账号 2 个手动定时上限）
+    var priority: Bool? = nil
 
+    var isPriority: Bool { priority == true }
     var startServerAt: Int64 { targetServerAt + DXConfig.earlyMs }
     var recheckServerAt: Int64 { startServerAt - DXConfig.recheckLeadMs }
 }

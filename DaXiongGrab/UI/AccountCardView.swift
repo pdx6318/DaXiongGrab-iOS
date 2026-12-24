@@ -189,7 +189,7 @@ struct AccountCardView: View {
                         .disabled(isLimited)
                         .opacity(isLimited ? 0.42 : 1)
                 }
-                let full = pendingJobs.count >= 2
+                let full = pendingJobs.filter { !$0.isPriority }.count >= 2
                 Button("定时运行") { onSchedule() }
                     .buttonStyle(DXOutlineButton(compact: true))
                     .disabled(isLimited || isRunning || full)
@@ -206,7 +206,7 @@ struct AccountCardView: View {
                                 .font(.caption2)
                                 .foregroundStyle(AppTheme.state("info"))
                             VStack(alignment: .leading, spacing: 1) {
-                                Text("\(DXConfig.formatClock(job.startServerAt)) 开抢 · \(job.productTitle.isEmpty ? "商品 \(job.productID)" : job.productTitle)")
+                                Text("\(job.isPriority ? "★ 关键词优先 · " : "")\(DXConfig.formatClock(job.startServerAt)) 开抢 · \(job.productTitle.isEmpty ? "商品 \(job.productID)" : job.productTitle)")
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textPrimary)
                                     .lineLimit(1)
@@ -229,8 +229,8 @@ struct AccountCardView: View {
                         .background(AppTheme.logBG)
                         .clipShape(RoundedRectangle(cornerRadius: 7))
                     }
-                    if pendingJobs.count >= 2 {
-                        Text("该账号定时队列已满（最多 2 个），需先取消一个才能再加")
+                    if pendingJobs.filter({ !$0.isPriority }).count >= 2 {
+                        Text("该账号手动定时已满 2 个（关键词优先定时不计入），需先取消一个才能再加")
                             .font(.caption2)
                             .foregroundStyle(AppTheme.textHint)
                     }

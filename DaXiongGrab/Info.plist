@@ -40,10 +40,6 @@
 	<string>用于在锁屏和后台期间持续定位，保持定时抢购任务准点运行，不会上传或分享你的位置。</string>
 	<key>NSLocationAlwaysUsageDescription</key>
 	<string>用于在锁屏和后台期间持续定位，保持定时抢购任务准点运行，不会上传或分享你的位置。</string>
-	<key>NSHealthShareUsageDescription</key>
-	<string>用于开启体能训练会话，让定时抢购任务在后台和锁屏时持续运行，不会读取或上传健康数据。</string>
-	<key>NSHealthUpdateUsageDescription</key>
-	<string>用于开启体能训练会话，让定时抢购任务在后台和锁屏时持续运行，不会保存任何体能训练记录。</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

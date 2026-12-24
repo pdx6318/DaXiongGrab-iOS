@@ -12,9 +12,10 @@ struct KeywordAlertView: View {
     @State private var pushplusExpanded = false
     @State private var editingToken = false
     @State private var systemLogExpanded = true
-    @State private var introExpanded = false
+    @State private var introExpanded = true
     @State private var autoExpanded = false
     @State private var keywordsExpanded = true
+    @State private var keepAliveExpanded = true
     @State private var license = LicenseManager.shared
     @State private var showRenewSheet = false
     @State private var statusExpanded = true
@@ -33,7 +34,7 @@ struct KeywordAlertView: View {
                     store.save()
                     alerts.restart()
                     DXScheduler.shared.syncKeepAlive()
-                    store.logSystem("提醒", value ? "已开启关键词提醒（每半小时检测一次）" : "已关闭关键词提醒")
+                    store.logSystem("提醒", value ? "已开启关键词提醒（检测时段 \(store.alertSettings.timeRangeText)，\(store.alertSettings.intervalText)检测一次）" : "已关闭关键词提醒")
                     if value { Task { await alerts.checkIfDue() } }
                 })
     }
@@ -189,92 +190,88 @@ struct KeywordAlertView: View {
 
     private var introCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "bell.badge.fill")
-                    .foregroundStyle(AppTheme.brand)
-                Text("关键词提醒")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.textPrimary)
-                    .lineLimit(1)
-                Text(enabled ? "已开启" : "已关闭")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(enabled ? AppTheme.state("success") : AppTheme.textHint)
-                Spacer(minLength: 2)
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
-                } label: {
-                    HStack(spacing: 2) {
-                        Text(introExpanded ? "收起" : "说明")
-                            .font(.caption.weight(.medium))
-                        Image(systemName: introExpanded ? "chevron.up" : "chevron.down")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(AppTheme.brand)
-                    .contentShape(Rectangle())
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "bell.badge.fill")
+                        .foregroundStyle(AppTheme.brand)
+                    Text("关键词提醒")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                    Text(enabled ? "已开启" : "已关闭")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(enabled ? AppTheme.state("success") : AppTheme.textHint)
+                    Spacer(minLength: 2)
+                    Image(systemName: introExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.textHint)
                 }
-                .buttonStyle(.plain)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             if introExpanded {
-                Text("总开关：关闭后关键词、自动定时、检测状态与 PushPlus 相关栏目都会隐藏。开启后在设定的检测时段内按间隔扫描大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启「命中后自动定时抢购」后，还会为勾选的账号自动定时。开启后后台会保持运行以按时检测。")
+                Text("总开关：关闭后关键词、自动定时、检测状态、后台保活与 PushPlus 相关栏目都会隐藏。开启后在设定的检测时段内按间隔扫描大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启「命中后自动定时抢购」后，还会为勾选的账号自动定时（关键词命中商品优先定时）。开启后后台会保持运行以按时检测。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("后台说明：锁屏 / 切到后台时由「低音量音频 + 后台定位（始终允许）+ HealthKit 体能训练会话」多通道保活维持进程运行。首次需在「后台保活」里授权定位「始终允许」与健康「体能训练」写入。若从多任务界面上划彻底关闭 App，iOS 会终止普通 App 的进程，后台无法继续执行；此时开抢前 3 秒的定时提醒仍会弹出，点提醒会打开 App 并立即补抢（开抢后 30 秒内有效）。Quantumult X 能在上划后继续运行，是因为它常驻系统 VPN 扩展进程（Network Extension），本 App 不走 VPN 通道。")
+                Text("后台说明：锁屏 / 切到后台时由「极低音量音频（人耳不可闻）+ 后台定位（默认关闭，需手动开启并授权「始终允许」）」保活维持进程运行。若从多任务界面上划彻底关闭 App，iOS 会终止普通 App 的进程，后台无法继续执行；此时开抢前 3 秒的定时提醒仍会弹出，点提醒会打开 App 并立即补抢（开抢后 30 秒内有效）。Quantumult X 能在上划后继续运行，是因为它常驻系统 VPN 扩展进程（Network Extension），本 App 不走 VPN 通道。")
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textHint)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            Toggle(isOn: enabledBinding) {
-                Text("开启关键词提醒")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(AppTheme.textPrimary)
-            }
-            .tint(AppTheme.brand)
+                Toggle(isOn: enabledBinding) {
+                    Text("开启关键词提醒")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.textPrimary)
+                }
+                .tint(AppTheme.brand)
 
-            if enabled {
-                Divider()
-                HStack(spacing: 6) {
-                    Image(systemName: "clock")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textHint)
-                    Text("检测时段")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Spacer(minLength: 4)
-                    DatePicker("", selection: startTimeBinding, displayedComponents: .hourAndMinute)
-                        .labelsHidden()
-                        .environment(\.timeZone, DXConfig.beijingZone)
-                    Text("至")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                    DatePicker("", selection: endTimeBinding, displayedComponents: .hourAndMinute)
-                        .labelsHidden()
-                        .environment(\.timeZone, DXConfig.beijingZone)
-                }
-                HStack(spacing: 6) {
-                    Image(systemName: "timer")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textHint)
-                    Text("检测间隔")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Spacer(minLength: 4)
-                    Stepper(value: intervalBinding, in: 1...720) {
-                        Text(store.alertSettings.intervalText)
-                            .font(.footnote.weight(.medium).monospacedDigit())
+                if enabled {
+                    Divider()
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textHint)
+                        Text("检测时段")
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(AppTheme.textPrimary)
+                        Spacer(minLength: 4)
+                        DatePicker("", selection: startTimeBinding, displayedComponents: .hourAndMinute)
+                            .labelsHidden()
+                            .environment(\.timeZone, DXConfig.beijingZone)
+                        Text("至")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textSecondary)
+                        DatePicker("", selection: endTimeBinding, displayedComponents: .hourAndMinute)
+                            .labelsHidden()
+                            .environment(\.timeZone, DXConfig.beijingZone)
                     }
-                    .fixedSize()
+                    HStack(spacing: 6) {
+                        Image(systemName: "timer")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textHint)
+                        Text("检测间隔")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer(minLength: 4)
+                        Stepper(value: intervalBinding, in: 1...720) {
+                            Text(store.alertSettings.intervalText)
+                                .font(.footnote.weight(.medium).monospacedDigit())
+                                .foregroundStyle(AppTheme.textPrimary)
+                        }
+                        .fixedSize()
+                    }
+                    Text("默认 06:00–23:00、每 30 分钟检测一次；开始与结束时间相同表示全天，结束早于开始表示跨午夜。时段外不自动检测，「立即检测」不受限制。")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textHint)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("总开关已关闭，关键词、自动定时、检测状态、后台保活与 PushPlus 栏目已隐藏。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textHint)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("默认 06:00–23:00、每 30 分钟检测一次；开始与结束时间相同表示全天，结束早于开始表示跨午夜。时段外不自动检测，「立即检测」不受限制。")
-                    .font(.caption2)
-                    .foregroundStyle(AppTheme.textHint)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("总开关已关闭，关键词、自动定时、检测状态与 PushPlus 栏目已隐藏。")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textHint)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .dxCard()
@@ -455,7 +452,7 @@ struct KeywordAlertView: View {
                 }
                 .tint(AppTheme.brand)
 
-                Text("关键词命中的商品会自动为下方勾选的账号定时：大熊按开抢前 3 秒定时；石榴 0 元抢购按整点偏移预约下一波，试用按开放时间自动申请。结果会发本机通知，并随关键词提醒一起推送到微信（需在 PushPlus 配置 token）。")
+                Text("关键词命中的商品会优先自动定时，并按开抢时间排序：大熊会对每个勾选账号先检测商品是否可抢，只把可抢的前 3 个自动定时，且不占每账号 2 个手动定时的上限；石榴 0 元抢购按整点偏移预约下一波，试用按开放时间自动申请。结果会发本机通知，并随关键词提醒一起推送到微信（需在 PushPlus 配置 token）。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -807,15 +804,26 @@ struct KeywordAlertView: View {
             let ka = DXKeepAlive.shared
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Image(systemName: "shield.lefthalf.filled")
-                        .foregroundStyle(AppTheme.brand)
-                    Text("后台保活（多通道）")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Spacer(minLength: 2)
-                    Text(!store.keepAliveUserEnabled ? "已关闭" : (ka.isActive ? "运行中" : "待命"))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(!store.keepAliveUserEnabled ? AppTheme.textHint : (ka.isActive ? AppTheme.state("success") : AppTheme.textHint))
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { keepAliveExpanded.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "shield.lefthalf.filled")
+                                .foregroundStyle(AppTheme.brand)
+                            Text("后台保活（多通道）")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Spacer(minLength: 2)
+                            Text(!store.keepAliveUserEnabled ? "已关闭" : (ka.isActive ? "运行中" : "待命"))
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(!store.keepAliveUserEnabled ? AppTheme.textHint : (ka.isActive ? AppTheme.state("success") : AppTheme.textHint))
+                            Image(systemName: keepAliveExpanded ? "chevron.up" : "chevron.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(AppTheme.textHint)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     Toggle("", isOn: Binding(
                         get: { store.keepAliveUserEnabled },
                         set: { DXKeepAlive.shared.setUserEnabled($0) }
@@ -826,43 +834,45 @@ struct KeywordAlertView: View {
                     .frame(width: 40)
                     .accessibilityLabel("后台保活总开关")
                 }
-                keepAliveRow(icon: "speaker.wave.2.fill",
-                             title: "低音量音频",
-                             state: ka.audioStateText,
-                             ok: ka.isActive && ka.isPlaying)
-                keepAliveRow(icon: "location.fill",
-                             title: "后台定位（始终允许）",
-                             state: ka.location.statusText,
-                             ok: ka.location.isRunning)
-                keepAliveRow(icon: "figure.run",
-                             title: "HealthKit 体能训练会话",
-                             state: store.workoutKeepAliveEnabled ? ka.workout.stateText : "已关闭",
-                             ok: store.workoutKeepAliveEnabled && ka.workout.isRunning,
-                             toggle: Binding(
-                                get: { store.workoutKeepAliveEnabled },
-                                set: { DXKeepAlive.shared.setWorkoutEnabled($0) }
-                             ))
-                Text("不使用 VPN：由音频 + 后台定位（需「始终允许」）+ HealthKit 体能训练会话（需允许「体能训练」写入）三条通道共同维持进程，有定时任务或关键词提醒时自动启动保活。右上角为后台保活总开关；HealthKit 行右侧开关可单独关闭体能训练通道（关闭后不再尝试启动会话）。体能训练会话只能在 App 前台启动，锁屏/后台会继续运行；若被系统在后台结束，会等回到前台后自动恢复，不再后台反复重试。首次请点下方按钮授权定位与健康权限；HealthKit 相关权限需在证书权限配置中保持勾选。上划彻底关闭 App 后普通 App 仍会被系统终止，此时靠提醒点击补抢。")
-                    .font(.caption2)
-                    .foregroundStyle(AppTheme.textHint)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    Button("授权保活权限") { DXKeepAlive.shared.requestPermissions() }
-                        .buttonStyle(DXOutlineButton(compact: true))
-                    Button("打开系统设置") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
+                if keepAliveExpanded {
+                    keepAliveRow(icon: "speaker.wave.2.fill",
+                                 title: "低音量音频",
+                                 state: ka.audioStateText,
+                                 ok: ka.isActive && ka.isPlaying)
+                    keepAliveRow(icon: "location.fill",
+                                 title: "后台定位（始终允许）",
+                                 state: store.locationKeepAliveEnabled ? ka.location.statusText : "已关闭",
+                                 ok: store.locationKeepAliveEnabled && ka.location.isRunning,
+                                 toggle: Binding(
+                                    get: { store.locationKeepAliveEnabled },
+                                    set: { DXKeepAlive.shared.setLocationEnabled($0) }
+                                 ),
+                                 toggleLabel: "后台定位保活开关")
+                    Text("不使用 VPN：由低音量音频（±1 LSB 极低振幅，人耳不可闻）+ 后台定位（默认关闭）两条通道维持进程，有定时任务或关键词提醒时自动启动保活。右上角为后台保活总开关；定位行右侧开关可单独开启/关闭后台定位通道，开启后点「授权保活权限」把定位设为「始终允许」。锁屏 / 切到后台可保持运行；从多任务界面上划彻底关闭 App 后普通 App 仍会被系统终止，此时靠提醒点击补抢。")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textHint)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Button("授权保活权限") { DXKeepAlive.shared.requestPermissions() }
+                            .buttonStyle(DXOutlineButton(compact: true))
+                            .disabled(!store.locationKeepAliveEnabled)
+                            .opacity(store.locationKeepAliveEnabled ? 1 : 0.42)
+                        Button("打开系统设置") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
                         }
+                        .buttonStyle(DXOutlineButton(compact: true))
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(DXOutlineButton(compact: true))
-                    Spacer(minLength: 0)
                 }
             }
             .dxCard()
         }
     }
 
-    private func keepAliveRow(icon: String, title: String, state: String, ok: Bool, toggle: Binding<Bool>? = nil) -> some View {
+    private func keepAliveRow(icon: String, title: String, state: String, ok: Bool,
+                              toggle: Binding<Bool>? = nil, toggleLabel: String = "") -> some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.caption)
@@ -886,7 +896,7 @@ struct KeywordAlertView: View {
                     .tint(AppTheme.brand)
                     .scaleEffect(0.76)
                     .frame(width: 38)
-                    .accessibilityLabel("HealthKit 体能训练保活开关")
+                    .accessibilityLabel(toggleLabel.isEmpty ? title : toggleLabel)
             } else {
                 Text(title)
                     .font(.caption)
@@ -896,6 +906,30 @@ struct KeywordAlertView: View {
                     .font(.caption2)
                     .foregroundStyle(ok ? AppTheme.state("success") : AppTheme.textSecondary)
                     .lineLimit(1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusNextCheckView: some View {
+        if !enabled {
+            Text("关键词提醒已关闭，不会自动检测。")
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
+        } else if keywords.isEmpty {
+            Text("添加关键词后会自动开始检测。")
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
+        } else {
+            let left = alerts.nextCheckAt - store.nowServerMs
+            if alerts.nextCheckAt > 0 && left > 0 {
+                Text("下次检测：\(DXConfig.formatDateTime(alerts.nextCheckAt)) · 还有 \(DXConfig.countdown(left))")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.state("info"))
+            } else {
+                Text("等待开始检测…")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
             }
         }
     }
@@ -924,27 +958,12 @@ struct KeywordAlertView: View {
             }
             .buttonStyle(.plain)
 
+            if !statusExpanded {
+                statusNextCheckView
+            }
+
             if statusExpanded {
-                if !enabled {
-                    Text("关键词提醒已关闭，不会自动检测。")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                } else if keywords.isEmpty {
-                    Text("添加关键词后会自动开始检测。")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.textSecondary)
-                } else {
-                    let left = alerts.nextCheckAt - store.nowServerMs
-                    if alerts.nextCheckAt > 0 && left > 0 {
-                        Text("下次检测：\(DXConfig.formatDateTime(alerts.nextCheckAt)) · 还有 \(DXConfig.countdown(left))")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.state("info"))
-                    } else {
-                        Text("等待开始检测…")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.textSecondary)
-                    }
-                }
+                statusNextCheckView
 
                 if store.alertSettings.lastCheckAt > 0 {
                     Text("上次检测：\(DXConfig.formatDateTime(store.alertSettings.lastCheckAt))")
@@ -997,7 +1016,7 @@ struct KeywordAlertView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Text("提示：手动「立即检测」会把当前命中的商品重新通知一次（不受“已提醒过”限制），可用于测试通知和 PushPlus。")
+                Text("提示：手动「立即检测」会立即检测并把当前命中的商品重新通知一次（不受“已提醒过”限制），同时从本次检测时刻起重新计算下次检测时间。")
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textHint)
                     .fixedSize(horizontal: false, vertical: true)

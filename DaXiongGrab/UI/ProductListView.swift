@@ -424,8 +424,8 @@ struct ProductListView: View {
                     return
                 }
                 let pending = store.jobs(for: id)
-                if pending.count >= 2 {
-                    showToast("该账号已有 2 个定时任务，请先取消一个后再添加")
+                if pending.filter({ !$0.isPriority }).count >= 2 {
+                    showToast("该账号已有 2 个手动定时任务（关键词优先定时不计入），请先取消一个后再添加")
                     return
                 }
                 if pending.contains(where: { $0.targetServerAt == product.startAtMs - DXConfig.earlyMs }) {
@@ -492,7 +492,7 @@ struct ProductListView: View {
                 guard let acc = store.account(id), acc.hasSession else { skipped += 1; continue }
                 let pending = store.jobs(for: id)
                 if scheduler.runningAccountIDs.contains(id) || acc.state == .running
-                    || pending.count >= 2
+                    || pending.filter({ !$0.isPriority }).count >= 2
                     || pending.contains(where: { $0.targetServerAt == target }) {
                     skipped += 1
                     continue
@@ -505,10 +505,10 @@ struct ProductListView: View {
             }
             if okCount > 0 {
                 onScheduled()
-                let skipText = skipped > 0 ? " · 跳过 \(skipped) 个（已满 2 个/同时间已定时/不可用）" : ""
+                let skipText = skipped > 0 ? " · 跳过 \(skipped) 个（手动定时已满 2 个/同时间已定时/不可用）" : ""
                 showToast("已定时：\(DXConfig.formatProductStart(product.startAtMs)) 开抢（提前 3 秒，\(okCount) 个账号）\(skipText)")
             } else {
-                showToast("没有可定时账号（未登录 / 正在抢购 / 已有 2 个定时 / 该时间已定时）")
+                showToast("没有可定时账号（未登录 / 正在抢购 / 已有 2 个手动定时 / 该时间已定时）")
             }
         }
     }
@@ -645,9 +645,9 @@ private struct AccountChooserSheet: View {
         return pendingJobs(acc).contains { $0.targetServerAt == target }
     }
 
-    /// 是否可参与本次操作（定时允许已有 1 个定时的账号再加，最多 2 个且同一时间不能重复）
+    /// 是否可参与本次操作（手动定时允许已有 1 个的账号再加，最多 2 个且同一时间不能重复；关键词优先定时不计入）
     private func canAddSchedule(_ acc: Account) -> Bool {
-        pendingJobs(acc).count < 2 && !sameTimeScheduled(acc)
+        pendingJobs(acc).filter { !$0.isPriority }.count < 2 && !sameTimeScheduled(acc)
     }
 
     private var eligible: [Account] {
@@ -801,6 +801,7 @@ private struct AccountChooserSheet: View {
     private func statusView(acc: Account, st: AccountCheckState?) -> some View {
         let running = scheduler.runningAccountIDs.contains(acc.id) || acc.state == .running
         let pending = pendingJobs(acc)
+        let manualCount = pending.filter { !$0.isPriority }.count
         if running {
             Text("抢购中")
                 .font(.caption)
@@ -813,8 +814,8 @@ private struct AccountChooserSheet: View {
             Text("该时间已定时")
                 .font(.caption)
                 .foregroundStyle(AppTheme.state("info"))
-        } else if action == .schedule && pending.count >= 2 {
-            Text("已定时 2/2（已满）")
+        } else if action == .schedule && manualCount >= 2 {
+            Text("手动定时 2/2（已满）")
                 .font(.caption)
                 .foregroundStyle(AppTheme.state("info"))
         } else {
@@ -827,8 +828,8 @@ private struct AccountChooserSheet: View {
                         .foregroundStyle(AppTheme.textHint)
                 }
             case .visible:
-                if action == .schedule && !pending.isEmpty {
-                    Label("可再加定时 \(pending.count)/2", systemImage: "clock.badge.checkmark")
+                if action == .schedule && manualCount > 0 {
+                    Label("可再加定时 \(manualCount)/2", systemImage: "clock.badge.checkmark")
                         .font(.caption)
                         .foregroundStyle(AppTheme.state("info"))
                 } else {
