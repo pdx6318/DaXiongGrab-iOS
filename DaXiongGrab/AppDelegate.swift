@@ -21,7 +21,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         Task { @MainActor in
             DXScheduler.shared.ensureKeepAliveRunning()
             DXKeepAlive.shared.reassertAfterBackground()
-            DXStore.shared.logSystem("保活", "进入后台 · 保活音频\(DXKeepAlive.shared.statusText)（活动任务 \(DXStore.shared.jobs.count) 个）")
+            DXStore.shared.logSystem("保活", "进入后台 · 保活状态 [\(DXKeepAlive.shared.channelSummary)]（活动任务 \(DXStore.shared.jobs.count) 个）")
             DXStore.shared.save()
             DXBackgroundRefresh.shared.scheduleIfNeeded(force: true)
         }
@@ -37,7 +37,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         Task { @MainActor in
             DXStore.shared.pruneExpiredGrabLimits()
             DXScheduler.shared.ensureKeepAliveRunning()
-            DXStore.shared.logSystem("保活", "回到前台 · 保活音频\(DXKeepAlive.shared.statusText)")
+            DXStore.shared.logSystem("保活", "回到前台 · 保活状态 [\(DXKeepAlive.shared.channelSummary)]")
             DXStore.shared.save()
             await DXKeywordAlerts.shared.checkIfDue()
             await SLScheduler.shared.checkIfDue()

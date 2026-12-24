@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 「设置」标签页：关键词提醒（多关键词 + 每半小时检测 + 本地通知 + PushPlus 推送）
 struct KeywordAlertView: View {
@@ -56,6 +57,7 @@ struct KeywordAlertView: View {
                         keywordsCard
                         autoScheduleCard
                         statusCard
+                        keepAliveCard
                         pushplusCard
                     }
                     licenseCard
@@ -217,7 +219,7 @@ struct KeywordAlertView: View {
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("后台说明：锁屏 / 切到后台时由低音量保活音频维持进程运行。若从多任务界面上划彻底关闭 App，iOS 会终止普通 App 的进程，后台无法继续执行；此时开抢前 3 秒的定时提醒仍会弹出，点提醒会打开 App 并立即补抢（开抢后 30 秒内有效）。Quantumult X 能在上划后继续运行，是因为它常驻系统 VPN 扩展进程（Network Extension），普通 App 没有该权限。")
+                Text("后台说明：锁屏 / 切到后台时由「低音量音频 + 后台定位（始终允许）+ HealthKit 体能训练会话」多通道保活维持进程运行。首次需在「后台保活」里授权定位「始终允许」与健康「体能训练」写入。若从多任务界面上划彻底关闭 App，iOS 会终止普通 App 的进程，后台无法继续执行；此时开抢前 3 秒的定时提醒仍会弹出，点提醒会打开 App 并立即补抢（开抢后 30 秒内有效）。Quantumult X 能在上划后继续运行，是因为它常驻系统 VPN 扩展进程（Network Extension），本 App 不走 VPN 通道。")
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textHint)
                     .fixedSize(horizontal: false, vertical: true)
@@ -797,6 +799,72 @@ struct KeywordAlertView: View {
     }
 
     // MARK: - 检测状态
+
+    // MARK: - 后台保活（多通道）
+
+    private var keepAliveCard: some View {
+        TimelineView(.periodic(from: .now, by: 2)) { _ in
+            let ka = DXKeepAlive.shared
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "shield.lefthalf.filled")
+                        .foregroundStyle(AppTheme.brand)
+                    Text("后台保活（多通道）")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer(minLength: 2)
+                    Text(ka.isActive ? "运行中" : "待命")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(ka.isActive ? AppTheme.state("success") : AppTheme.textHint)
+                }
+                keepAliveRow(icon: "speaker.wave.2.fill",
+                             title: "低音量音频",
+                             state: ka.audioStateText,
+                             ok: ka.isActive && ka.isPlaying)
+                keepAliveRow(icon: "location.fill",
+                             title: "后台定位（始终允许）",
+                             state: ka.location.statusText,
+                             ok: ka.location.isRunning)
+                keepAliveRow(icon: "figure.run",
+                             title: "HealthKit 体能训练会话",
+                             state: ka.workout.stateText,
+                             ok: ka.workout.isRunning)
+                Text("不使用 VPN：由音频 + 后台定位（需「始终允许」）+ HealthKit 体能训练会话（需允许「体能训练」写入）三条通道共同维持进程，有定时任务或关键词提醒时自动启动保活。首次请点下方按钮授权定位与健康权限；HealthKit 相关权限需在证书权限配置中保持勾选。上划彻底关闭 App 后普通 App 仍会被系统终止，此时靠提醒点击补抢。")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button("授权保活权限") { DXKeepAlive.shared.requestPermissions() }
+                        .buttonStyle(DXOutlineButton(compact: true))
+                    Button("打开系统设置") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                    .buttonStyle(DXOutlineButton(compact: true))
+                    Spacer(minLength: 0)
+                }
+            }
+            .dxCard()
+        }
+    }
+
+    private func keepAliveRow(icon: String, title: String, state: String, ok: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(ok ? AppTheme.state("success") : AppTheme.textHint)
+                .frame(width: 16)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(AppTheme.textPrimary)
+            Spacer(minLength: 4)
+            Text(state)
+                .font(.caption2)
+                .foregroundStyle(ok ? AppTheme.state("success") : AppTheme.textSecondary)
+                .lineLimit(1)
+        }
+    }
 
     private var statusCard: some View {
         VStack(alignment: .leading, spacing: 10) {

@@ -1,12 +1,20 @@
 import AVFoundation
+import CoreLocation
+import HealthKit
 import UIKit
 
-/// 静音音频保活：声明 UIBackgroundModes=audio，循环播放一段「低振幅白噪音」，
-/// 让 iOS 在锁屏 / 后台时继续保持进程存活，从而由进程内单调时钟准点发起抢购。
+/// 多通道后台保活（不依赖 VPN / Network Extension）：
+/// 1) 低音量白噪音（UIBackgroundModes=audio）保持音频会话活跃；
+/// 2) 后台定位（UIBackgroundModes=location，需「始终允许」）持续位置更新让进程一直获得后台运行时间，
+///    并注册显著位置变化，进程被系统回收后还能被重新拉起；
+/// 3) HealthKit 体能训练会话（HKWorkoutSession，需 com.apple.developer.healthkit 权限）在 iPhone 上
+///    提供持续后台运行时间，锁屏后仍可执行进程内的定时任务。
 ///
-/// 注意：不能用全零或 ±1 LSB 的数字静音——iOS 会判定为「无音频输出 / 无效媒体会话」
-/// 而挂起进程，导致定时到点不执行。这里用约 -22dBFS 的白噪声文件，再把播放器音量压到 0.01
-/// （最终输出约 -60dB，人耳基本不可闻），既有真实音频输出又能保持后台存活。
+/// 三条通道同时开启，任意一条被系统打断（来电占用音频、定位权限仅使用期间、健康权限未授权等）时，
+/// 其余通道仍能让 App 保持运行；看门狗每 2 秒检查并自动修复。
+///
+/// 注意：从多任务界面上划「强制退出」仍会终止普通 App 进程（这是 Apple 对非 VPN 扩展 App 的系统限制），
+/// 此时依靠开抢前 3 秒的定时提醒点击补抢 / 重新打开 App 后 30 秒内补抢。
 @MainActor
 final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
     static let shared = DXKeepAlive()
@@ -18,7 +26,23 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
     private var restartCount = 0
     private(set) var isActive = false
 
+    /// 后台定位通道
+    let location = DXLocationKeeper()
+    /// HealthKit 体能训练会话通道
+    let workout = DXWorkoutKeeper()
+
     var isPlaying: Bool { player?.isPlaying == true }
+
+    /// 音频通道状态文案
+    var audioStateText: String {
+        if !isActive { return "未启用" }
+        return isPlaying ? "运行中" : "重启中"
+    }
+
+    /// 所有通道的简要状态（写日志用）
+    var channelSummary: String {
+        "音频:\(audioStateText)（\(statusText)）· 定位:\(location.statusText) · 体能:\(workout.statusText)"
+    }
 
     /// 状态文案（写入日志用）
     var statusText: String {
@@ -83,16 +107,24 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
     // MARK: - 生命周期
 
     func start() {
+        let wasActive = isActive
         isActive = true
         restartCount = 0
-        keepLog("启动保活音频（定时任务 / 抢购进行中 / 关键词提醒）")
+        if !wasActive {
+            keepLog("启动多通道后台保活（音频 + 后台定位 + 体能训练会话）")
+        }
         startInternal(reason: "start")
+        location.start()
+        workout.start()
         startWatchdog()
         UIApplication.shared.isIdleTimerDisabled = true
+        if !wasActive {
+            keepLog("保活通道状态：\(channelSummary)")
+        }
     }
 
     func stop() {
-        guard isActive || player != nil else { return }
+        guard isActive || player != nil || location.isWanted || workout.isWanted else { return }
         isActive = false
         watchdog?.invalidate()
         watchdog = nil
@@ -100,45 +132,64 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
         player?.delegate = nil
         player = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        location.stop()
+        workout.stop()
         UIApplication.shared.isIdleTimerDisabled = false
-        keepLog("停止保活音频")
+        keepLog("停止后台保活（音频 / 定位 / 体能训练会话）")
     }
 
-    /// 进入后台 / 回到前台时确认音频仍在播放（定时任务等待期才需要）
+    /// 请求后台保活所需权限：定位「始终允许」+ HealthKit「体能训练」写入（不改变保活开启状态）
+    func requestPermissions() {
+        location.requestAuthorization()
+        workout.requestAuthorization()
+    }
+
+    /// 进入后台 / 回到前台时确认各通道仍在运行（定时任务等待期才需要）
     func ensureRunning() {
         guard isActive else { return }
         if player?.isPlaying != true {
             restartIfNeeded(reason: "ensureRunning")
         }
+        location.ensureRunning()
+        workout.ensureRunning()
     }
 
-    /// 进入后台后立即复检，并在 1.5 秒 / 6 秒后再补检两次，避免刚切后台音频被系统停掉无人重启
+    /// 进入后台后立即复检，并在 1.5 秒 / 6 秒后再补检两次，避免刚切后台通道被系统停掉无人重启
     func reassertAfterBackground() {
         guard isActive else { return }
         if player?.isPlaying != true {
             restartIfNeeded(reason: "进入后台确认")
         }
+        location.ensureRunning()
+        workout.ensureRunning()
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard let self = self, self.isActive else { return }
             self.restartIfNeeded(reason: "进后台 1.5 秒复检")
+            self.location.ensureRunning()
+            self.workout.ensureRunning()
         }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             guard let self = self, self.isActive else { return }
             self.restartIfNeeded(reason: "进后台 6 秒复检")
+            self.location.ensureRunning()
+            self.workout.ensureRunning()
+            self.keepLog("进后台 6 秒复检 · \(self.channelSummary)")
         }
     }
 
     private func startWatchdog() {
         watchdog?.invalidate()
-        // 每 2 秒检查一次：只要音频被系统或来电打断停止，就立刻重启
+        // 每 2 秒检查一次：音频 / 定位 / 体能训练会话任一异常就立刻重启
         let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self = self, self.isActive else { return }
                 if self.player?.isPlaying != true {
                     self.restartIfNeeded(reason: "watchdog 检测到未播放")
                 }
+                self.location.checkAlive()
+                self.workout.checkAlive()
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -284,5 +335,461 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
 
     private func le32(_ v: UInt32) -> Data {
         Data([UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8((v >> 24) & 0xFF)])
+    }
+}
+
+// MARK: - 后台定位保活通道
+
+/// 使用 UIBackgroundModes=location + allowsBackgroundLocationUpdates 持续获取位置更新，
+/// 使 App 在锁屏 / 后台期间保持运行（类似导航 App）。需用户授权「始终允许」。
+/// 同时开启显著位置变化监听，App 被系统回收后仍可能被位置变化重新拉起。
+@MainActor
+final class DXLocationKeeper: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private(set) var isWanted = false
+    private(set) var startedUpdating = false
+    private var didRequestWhenInUse = false
+    private var didRequestAlways = false
+    private var loggedDenied = false
+    private var receivedFirstFix = false
+    private(set) var lastUpdateAt: TimeInterval = 0
+    private var kickCount = 0
+    private var lastKickLogAt: TimeInterval = 0
+    private var lastFailLogAt: TimeInterval = 0
+
+    override init() {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        // 不做距离过滤：静止时也持续收到定位回调，保证后台运行时间
+        manager.distanceFilter = kCLDistanceFilterNone
+        manager.pausesLocationUpdatesAutomatically = false
+        manager.activityType = .otherNavigation
+        if let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String],
+           modes.contains("location") {
+            manager.allowsBackgroundLocationUpdates = true
+        }
+        manager.showsBackgroundLocationIndicator = false
+    }
+
+    private var authStatus: CLAuthorizationStatus { manager.authorizationStatus }
+
+    private var hasAuth: Bool {
+        authStatus == .authorizedAlways || authStatus == .authorizedWhenInUse
+    }
+
+    private var authText: String {
+        switch authStatus {
+        case .authorizedAlways: return "始终允许"
+        case .authorizedWhenInUse: return "仅使用期间"
+        case .notDetermined: return "等待授权"
+        case .denied, .restricted: return "未授权"
+        @unknown default: return "未知"
+        }
+    }
+
+    var isRunning: Bool {
+        isWanted && startedUpdating && authStatus == .authorizedAlways
+    }
+
+    var statusText: String {
+        if !isWanted { return "未启用" }
+        switch authStatus {
+        case .authorizedAlways:
+            return startedUpdating ? "运行中（始终允许）" : "启动中"
+        case .authorizedWhenInUse:
+            return "仅使用期间（需改为始终允许）"
+        case .notDetermined:
+            return "等待授权"
+        case .denied, .restricted:
+            return "未授权"
+        @unknown default:
+            return "未知"
+        }
+    }
+
+    func start() {
+        isWanted = true
+        loggedDenied = false
+        apply()
+    }
+
+    func stop() {
+        guard isWanted || startedUpdating else { return }
+        isWanted = false
+        startedUpdating = false
+        manager.stopUpdatingLocation()
+        manager.stopMonitoringSignificantLocationChanges()
+        log("已停止后台定位保活")
+    }
+
+    /// 仅请求定位权限（不改动保活开关）
+    func requestAuthorization() {
+        switch authStatus {
+        case .notDetermined:
+            didRequestWhenInUse = true
+            log("请求定位权限：请先选择「使用App时允许」，随后在弹窗中选择「始终允许」")
+            manager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse:
+            requestAlwaysIfNeeded()
+        case .authorizedAlways:
+            if isWanted { ensureRunning() }
+        case .denied, .restricted:
+            log("定位权限已被拒绝，请到 系统设置 → 隐私与安全性 → 定位服务 中将本 App 设为「始终」")
+        @unknown default:
+            break
+        }
+    }
+
+    func ensureRunning() {
+        guard isWanted else { return }
+        apply()
+    }
+
+    /// 看门狗每 2 秒调用：确认仍在持续定位；超过 60 秒没有回调则重启定位
+    func checkAlive() {
+        guard isWanted else { return }
+        guard hasAuth else { return }
+        if !startedUpdating {
+            beginUpdates()
+            return
+        }
+        let now = Date().timeIntervalSince1970
+        if now - lastUpdateAt > 60 {
+            kickCount += 1
+            lastUpdateAt = now
+            manager.stopUpdatingLocation()
+            manager.startUpdatingLocation()
+            if kickCount <= 5 || now - lastKickLogAt >= 300 {
+                lastKickLogAt = now
+                log("超过 60 秒未收到位置更新，重启后台定位（第 \(kickCount) 次）")
+            }
+        }
+    }
+
+    private func apply() {
+        switch authStatus {
+        case .authorizedAlways:
+            beginUpdates()
+        case .authorizedWhenInUse:
+            if isWanted {
+                beginUpdates()
+                requestAlwaysIfNeeded()
+            }
+        case .notDetermined:
+            if isWanted, !didRequestWhenInUse {
+                didRequestWhenInUse = true
+                log("启动后台定位：请求定位权限（请选择「始终允许」）")
+                manager.requestWhenInUseAuthorization()
+            }
+        case .denied, .restricted:
+            startedUpdating = false
+            if !loggedDenied {
+                loggedDenied = true
+                log("定位权限未授权（需「始终允许」），后台定位保活不可用；可点「授权保活权限」或在系统设置中开启")
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    private func requestAlwaysIfNeeded() {
+        guard !didRequestAlways else { return }
+        didRequestAlways = true
+        log("定位权限当前为「使用App期间」，正在申请升级为「始终允许」")
+        manager.requestAlwaysAuthorization()
+    }
+
+    private func beginUpdates() {
+        guard isWanted else { return }
+        if let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String],
+           modes.contains("location"),
+           manager.allowsBackgroundLocationUpdates == false {
+            manager.allowsBackgroundLocationUpdates = true
+        }
+        manager.startUpdatingLocation()
+        manager.startMonitoringSignificantLocationChanges()
+        let now = Date().timeIntervalSince1970
+        if !startedUpdating {
+            startedUpdating = true
+            receivedFirstFix = false
+            lastUpdateAt = now
+            log("后台定位保活已启动（权限：\(authText)）")
+        }
+    }
+
+    // MARK: - CLLocationManagerDelegate
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let before = self.statusText
+            self.apply()
+            let after = self.statusText
+            if self.isWanted && before != after {
+                self.log("定位权限状态变化：\(after)")
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            let now = Date().timeIntervalSince1970
+            self.lastUpdateAt = now
+            if !self.receivedFirstFix {
+                self.receivedFirstFix = true
+                self.log("后台定位保活收到位置更新，定位通道正常")
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        let msg = error.localizedDescription
+        let code = (error as NSError).code
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            // locationUnknown 是暂时定位失败，系统会继续回调，不打扰日志
+            if code == CLError.locationUnknown.rawValue { return }
+            let now = Date().timeIntervalSince1970
+            if now - self.lastFailLogAt >= 60 {
+                self.lastFailLogAt = now
+                self.log("定位更新失败（code=\(code)）：\(msg)")
+            }
+        }
+    }
+
+    private func log(_ text: String) {
+        DXStore.shared.logSystem("保活", text)
+        DXStore.shared.save()
+    }
+}
+
+// MARK: - HealthKit 体能训练会话保活通道
+
+/// 使用 HKWorkoutSession 在 iPhone 上获取持续后台运行时间（锁屏 / 后台不断）。
+/// 需要签名包含 com.apple.developer.healthkit 权限，且用户允许「体能训练」写入。
+/// 不保存任何体能训练记录，只借用活跃的会话维持进程存活，停止保活时立即结束会话。
+@MainActor
+final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
+    private let store = HKHealthStore()
+    private var session: HKWorkoutSession?
+    private(set) var isWanted = false
+    private(set) var running = false
+    private(set) var stateText = "未启用"
+    private var authInFlight = false
+    private var restartScheduled = false
+    private var restartCount = 0
+    private var lastStartAttemptAt: TimeInterval = 0
+    private var lastStartFailLogAt: TimeInterval = 0
+
+    private var available: Bool { HKHealthStore.isHealthDataAvailable() }
+    private var workoutType: HKSampleType { HKObjectType.workoutType() }
+
+    private var authorized: Bool {
+        store.authorizationStatus(for: workoutType) == .sharingAuthorized
+    }
+
+    var isRunning: Bool { isWanted && running }
+
+    func start() {
+        isWanted = true
+        guard available else {
+            stateText = "设备不支持"
+            log("HealthKit 不可用，体能训练保活未启用")
+            return
+        }
+        guard authorized else {
+            if store.authorizationStatus(for: workoutType) == .sharingDenied {
+                stateText = "未授权"
+                log("HealthKit 体能训练写入权限未授权，体能训练保活不可用；可在 设置→健康→数据访问权限与设备 中允许")
+            } else {
+                stateText = "等待授权"
+                requestAuthorization()
+            }
+            return
+        }
+        startSession()
+    }
+
+    func stop() {
+        guard isWanted || session != nil else { return }
+        isWanted = false
+        restartScheduled = false
+        running = false
+        if let s = session {
+            session = nil
+            s.delegate = nil
+            s.end()
+        }
+        stateText = "未启用"
+        log("已停止体能训练后台会话")
+    }
+
+    /// 仅请求 HealthKit 权限（不改动保活开关）
+    func requestAuthorization() {
+        guard available else {
+            stateText = "设备不支持"
+            return
+        }
+        if authorized {
+            stateText = running ? "运行中" : "已授权"
+            if isWanted { startSession() }
+            return
+        }
+        if authInFlight { return }
+        if store.authorizationStatus(for: workoutType) == .sharingDenied {
+            stateText = "未授权"
+            log("HealthKit 体能训练写入权限此前已被拒绝，请到 设置→健康→数据访问权限与设备 中开启")
+            return
+        }
+        authInFlight = true
+        stateText = "等待授权"
+        log("请求 HealthKit 权限：请在弹窗中打开「体能训练」并允许写入")
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            defer { self.authInFlight = false }
+            do {
+                let writeTypes: Set<HKSampleType> = [self.workoutType]
+                let readTypes: Set<HKObjectType> = [self.workoutType]
+                _ = try await self.store.requestAuthorization(toShare: writeTypes, read: readTypes)
+                if self.store.authorizationStatus(for: self.workoutType) == .sharingAuthorized {
+                    self.stateText = "已授权"
+                    self.log("HealthKit 体能训练写入权限已授权")
+                    if self.isWanted { self.startSession() }
+                } else {
+                    self.stateText = "未授权"
+                    self.log("HealthKit 体能训练写入权限未开启（需打开「体能训练」写入），体能训练保活不可用")
+                }
+            } catch {
+                self.stateText = "授权失败"
+                self.log("HealthKit 授权失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func ensureRunning() {
+        guard isWanted else { return }
+        guard available else { return }
+        if session == nil && running == false {
+            if authorized {
+                startSession()
+            } else if !authInFlight {
+                start()
+            }
+        }
+    }
+
+    /// 看门狗每 2 秒调用：会话意外消失时补启动
+    func checkAlive() {
+        guard isWanted, available else { return }
+        if session == nil && authorized && !authInFlight && !restartScheduled {
+            let now = Date().timeIntervalSince1970
+            if now - lastStartAttemptAt > 5 {
+                startSession()
+            }
+        }
+    }
+
+    private func startSession() {
+        guard isWanted, available, authorized else { return }
+        guard session == nil else { return }
+        let now = Date().timeIntervalSince1970
+        lastStartAttemptAt = now
+        do {
+            let config = HKWorkoutConfiguration()
+            config.activityType = .other
+            config.locationType = .unknown
+            let s = try HKWorkoutSession(healthStore: store, configuration: config)
+            s.delegate = self
+            session = s
+            stateText = "启动中"
+            running = false
+            s.startActivity(with: Date())
+            log("启动 HealthKit 体能训练会话（后台保活通道）")
+        } catch {
+            session = nil
+            running = false
+            stateText = "启动失败"
+            log("HealthKit 体能训练会话创建失败：\(error.localizedDescription)")
+            scheduleRestart()
+        }
+    }
+
+    private func scheduleRestart() {
+        guard isWanted, !restartScheduled else { return }
+        restartScheduled = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self = self else { return }
+            self.restartScheduled = false
+            guard self.isWanted, self.session == nil else { return }
+            self.restartCount += 1
+            if self.restartCount <= 5 || self.restartCount % 20 == 0 {
+                self.log("重新启动体能训练保活会话（第 \(self.restartCount) 次）")
+            }
+            self.startSession()
+        }
+    }
+
+    // MARK: - HKWorkoutSessionDelegate
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession,
+                                    didChangeTo toState: HKWorkoutSessionState,
+                                    from fromState: HKWorkoutSessionState,
+                                    date: Date) {
+        let raw = toState.rawValue
+        Task { @MainActor [weak self] in
+            self?.handleState(raw)
+        }
+    }
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
+        let msg = error.localizedDescription
+        Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            self.running = false
+            self.session = nil
+            self.stateText = "异常重试中"
+            self.log("体能训练会话出错：\(msg)，准备重启")
+            self.scheduleRestart()
+        }
+    }
+
+    private func handleState(_ raw: Int) {
+        let state = HKWorkoutSessionState(rawValue: raw) ?? .notStarted
+        if !isWanted {
+            running = false
+            return
+        }
+        switch state {
+        case .running:
+            running = true
+            restartCount = 0
+            stateText = "运行中"
+            log("体能训练会话运行中，后台保活通道生效")
+        case .prepared:
+            stateText = "准备中"
+        case .paused:
+            stateText = "已暂停"
+        case .stopped:
+            running = false
+            stateText = "已结束"
+        case .ended:
+            running = false
+            session = nil
+            stateText = "已结束，准备重启"
+            log("体能训练会话已结束，准备重新启动")
+            scheduleRestart()
+        case .notStarted:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    private func log(_ text: String) {
+        DXStore.shared.logSystem("保活", text)
+        DXStore.shared.save()
     }
 }
