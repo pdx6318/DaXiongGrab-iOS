@@ -28,9 +28,9 @@ jobs:
 
       - name: Auto bump version
         run: |
-          # 每次构建自动递增版本号：run 37 对应 1.1.11 / build 18，之后逐次 +1
-          APP_VERSION="1.1.$((GITHUB_RUN_NUMBER - 26))"
-          APP_BUILD="$((GITHUB_RUN_NUMBER - 19))"
+          # 每次构建自动递增版本号：run 39 对应 1.1.12 / build 19，之后每次构建 +1
+          APP_VERSION="1.1.$((GITHUB_RUN_NUMBER - 27))"
+          APP_BUILD="$((GITHUB_RUN_NUMBER - 20))"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
           echo "APP_BUILD=$APP_BUILD" >> "$GITHUB_ENV"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" DaXiongGrab/Info.plist

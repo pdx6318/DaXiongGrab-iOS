@@ -56,6 +56,8 @@ struct ProductListView: View {
     @State private var sessionVerified = false
     @FocusState private var searchFocused: Bool
 
+    private var scheduler: DXScheduler { DXScheduler.shared }
+
     init(targetAccountID: UUID?,
          initialFilter: ProductFilter = .upcoming,
          autoFocusSearch: Bool = false,
