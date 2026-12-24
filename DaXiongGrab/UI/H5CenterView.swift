@@ -237,12 +237,13 @@ private struct H5WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
                      decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-            if navigationResponse.shouldPerformDownload {
+            if let http = navigationResponse.response as? HTTPURLResponse,
+               (http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().contains("attachment") ?? false) {
                 decisionHandler(.download)
                 return
             }
-            if let http = navigationResponse.response as? HTTPURLResponse,
-               (http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().contains("attachment") ?? false) {
+            // 无法在 WebView 内直接展示的类型（压缩包、文件等）交给下载处理
+            if !navigationResponse.canShowMIMEType {
                 decisionHandler(.download)
                 return
             }
