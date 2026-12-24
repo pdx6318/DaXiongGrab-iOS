@@ -247,84 +247,157 @@ enum DXAPI {
             let candidate = sd - resp.localMidMs
             page.offsetMs = abs(candidate) <= 12 * 3600 * 1000 ? candidate : nil
         }
-        if preciseStart {
+        // 只有「即将开始」商品才需要精确到秒的开抢时间（进行中商品开抢时间已过，无需补全）
+        if preciseStart && status == 2 {
             await enrichPreciseStart(&page.items, session: session)
         }
         return page
     }
 
-    /// 列表接口 /pa/index 的 task_start 只精确到分钟（如 2026-12-24 14:33），
-    /// 站点页面的「开始时间」精确到秒（如 14:33:13）。
-    /// 对缺少秒数的即将开始商品，用 /pa/detail（pa_id 支持逗号批量查询）补全精确到秒的开抢时间与库存。
-    static func enrichPreciseStart(_ products: inout [Product], session: String = "") async {
-        var pendingIdx: [Int] = []
-        var paIDs: [Int64] = []
-        var seen = Set<Int64>()
-        for (i, p) in products.enumerated() where p.sellType == 2 && p.paId > 0 && !DXConfig.hasSecondPrecision(p.startRaw) {
-            pendingIdx.append(i)
-            if seen.insert(p.paId).inserted { paIDs.append(p.paId) }
-        }
-        guard !pendingIdx.isEmpty, !paIDs.isEmpty else { return }
-        var rowsByTid: [String: [String: Any]] = [:]
-        var rowsByPa: [Int64: [[String: Any]]] = [:]
-        let chunkSize = 20
-        var cursor = 0
-        while cursor < paIDs.count {
-            let chunk = paIDs[cursor..<min(cursor + chunkSize, paIDs.count)]
-            let joined = chunk.map { String($0) }.joined(separator: ",")
-            let body = "{\"pa_id\":\"\(joined)\",\"sell_type\":2,\"type\":\"mobile\"}"
-            cursor += chunkSize
-            do {
-                let cookie = session.isEmpty ? nil : DXConfig.formatCookie(session)
-                let resp = try await DXNetwork.post(
-                    url: URL(string: DXConfig.baseURL + "/pa/detail"),
-                    body: body,
-                    headers: DXNetwork.baseHeaders(cookie: cookie).merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
-                    timeout: 8.0
-                )
-                let root = try parseRoot(resp.text)
-                let rows = root["data"] as? [[String: Any]] ?? []
-                for row in rows {
-                    let tid = String((row["t_id"] as? NSNumber)?.int64Value ?? 0)
-                    if tid != "0" { rowsByTid[tid] = row }
-                    if let pa = (row["pa_id"] as? NSNumber)?.int64Value, pa > 0 {
-                        rowsByPa[pa, default: []].append(row)
-                    }
-                }
-            } catch {
-                // 补全失败时保留列表里的分钟级时间兜底
-                continue
+    /// /pa/detail 返回的单行（只保留补全时间所需字段，便于并发任务传递）
+    private struct DetailTimeRow: Sendable {
+        let tId: String
+        let paId: Int64
+        let taskStart: String
+        let remainCount: Int?
+        let taskCount: Int?
+        let isRemain: Bool?
+    }
+
+    /// 查询单个商品的详情（/pa/detail）。
+    /// 注意：实测 `pa_id` 传逗号分隔的多个 ID 时服务端只返回第一个商品，必须按单个 pa_id 逐个查询。
+    /// includeAllSellTypes = false 时带 sell_type=2，返回当前/即将开始轮次；
+    /// true 时不带 sell_type，返回该 pa 的全部轮次（用于同 pa 多轮次的 t_id 匹配）。
+    private static func fetchDetailTimeRows(paId: Int64, includeAllSellTypes: Bool, headers: [String: String]) async -> [DetailTimeRow]? {
+        var body = "{\"pa_id\":\(paId),\"type\":\"mobile\""
+        if !includeAllSellTypes { body += ",\"sell_type\":2" }
+        body += "}"
+        do {
+            let resp = try await DXNetwork.post(
+                url: URL(string: DXConfig.baseURL + "/pa/detail"),
+                body: body,
+                headers: headers,
+                timeout: 8.0
+            )
+            let root = try parseRoot(resp.text)
+            let rows = root["data"] as? [[String: Any]] ?? []
+            var out: [DetailTimeRow] = []
+            for row in rows {
+                let tid = String((row["t_id"] as? NSNumber)?.int64Value ?? 0)
+                let ts = (row["task_start"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                out.append(DetailTimeRow(
+                    tId: tid,
+                    paId: (row["pa_id"] as? NSNumber)?.int64Value ?? 0,
+                    taskStart: ts,
+                    remainCount: (row["remain_count"] as? NSNumber)?.intValue,
+                    taskCount: (row["task_count"] as? NSNumber)?.intValue,
+                    isRemain: (row["is_remain"] as? NSNumber).map { $0.intValue >= 1 }
+                ))
             }
-        }
-        for i in pendingIdx {
-            let p = products[i]
-            var row = rowsByTid[p.tId]
-            if row == nil, let rows = rowsByPa[p.paId], !p.startRaw.isEmpty {
-                let minutePrefix = String(p.startRaw.prefix(16))
-                row = rows.first { r in
-                    let ts = (r["task_start"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    return ts.hasPrefix(minutePrefix)
-                }
-            }
-            guard let found = row else { continue }
-            let ts = (found["task_start"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if DXConfig.hasSecondPrecision(ts), let ms = DXConfig.parseServerTime(ts) {
-                products[i].startRaw = ts
-                products[i].startAtMs = ms
-            }
-            if let remain = found["remain_count"] as? NSNumber { products[i].remainCount = remain.intValue }
-            if let tc = found["task_count"] as? NSNumber, tc.intValue >= 0 { products[i].taskCount = tc.intValue }
-            if let ir = found["is_remain"] as? NSNumber { products[i].isRemain = ir.intValue >= 1 }
+            return out
+        } catch {
+            return nil
         }
     }
 
-    /// 拉取全部「即将开始」商品（关键词提醒扫描用），按 100 条一页翻完，最多 8 页
-    static func fetchAllUpcoming() async throws -> [Product] {
+    /// 列表接口 /pa/index 的 task_start 只精确到分钟（如 2026-12-24 14:33），
+    /// 站点页面的「开始时间」精确到秒（如 14:33:13）。
+    /// 对缺少秒数的即将开始商品，逐个调用 /pa/detail 补全精确到秒的开抢时间与库存。
+    static func enrichPreciseStart(_ products: inout [Product], session: String = "") async {
+        // 按 pa_id 分组：同一 pa 可能有多轮（多个 t_id）
+        var groups: [Int64: [Int]] = [:]
+        for (i, p) in products.enumerated() where p.sellType == 2 && p.paId > 0 && !DXConfig.hasSecondPrecision(p.startRaw) {
+            groups[p.paId, default: []].append(i)
+        }
+        guard !groups.isEmpty else { return }
+        let cookie = session.isEmpty ? nil : DXConfig.formatCookie(session)
+        let headers = DXNetwork.baseHeaders(cookie: cookie).merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new }
+        let paIds = Array(groups.keys)
+
+        var rowsByTid: [String: DetailTimeRow] = [:]
+        var rowsByPa: [Int64: [DetailTimeRow]] = [:]
+
+        // 第一轮：带 sell_type=2 查当前/即将开始轮次，并发上限 8
+        await withTaskGroup(of: (Int64, [DetailTimeRow]?).self) { group in
+            let limit = 8
+            var next = 0
+            for _ in 0..<min(limit, paIds.count) {
+                let pa = paIds[next]
+                next += 1
+                group.addTask { (pa, await fetchDetailTimeRows(paId: pa, includeAllSellTypes: false, headers: headers)) }
+            }
+            while let (pa, rows) = await group.next() {
+                if let rows = rows {
+                    rowsByPa[pa] = rows
+                    for r in rows where r.tId != "0" { rowsByTid[r.tId] = r }
+                }
+                if next < paIds.count {
+                    let pa2 = paIds[next]
+                    next += 1
+                    group.addTask { (pa2, await fetchDetailTimeRows(paId: pa2, includeAllSellTypes: false, headers: headers)) }
+                }
+            }
+        }
+
+        // 第二轮：同 pa 有多轮次时，第一轮可能只覆盖部分 t_id；用不带 sell_type 的查询拿全部轮次补齐
+        var missingPAs: [Int64] = []
+        for (pa, idxs) in groups {
+            if !idxs.allSatisfy({ rowsByTid[products[$0].tId] != nil }) {
+                missingPAs.append(pa)
+            }
+        }
+        if !missingPAs.isEmpty {
+            await withTaskGroup(of: (Int64, [DetailTimeRow]?).self) { group in
+                let limit = 8
+                var next = 0
+                for _ in 0..<min(limit, missingPAs.count) {
+                    let pa = missingPAs[next]
+                    next += 1
+                    group.addTask { (pa, await fetchDetailTimeRows(paId: pa, includeAllSellTypes: true, headers: headers)) }
+                }
+                while let (pa, rows) = await group.next() {
+                    if let rows = rows {
+                        rowsByPa[pa, default: []].append(contentsOf: rows)
+                        for r in rows where r.tId != "0" { rowsByTid[r.tId] = r }
+                    }
+                    if next < missingPAs.count {
+                        let pa2 = missingPAs[next]
+                        next += 1
+                        group.addTask { (pa2, await fetchDetailTimeRows(paId: pa2, includeAllSellTypes: true, headers: headers)) }
+                    }
+                }
+            }
+        }
+
+        // 回填精确时间与库存
+        for (pa, idxs) in groups {
+            for i in idxs {
+                let p = products[i]
+                var row = rowsByTid[p.tId]
+                if row == nil, let rows = rowsByPa[pa], !p.startRaw.isEmpty {
+                    let minutePrefix = String(p.startRaw.prefix(16))
+                    row = rows.first { $0.taskStart.hasPrefix(minutePrefix) }
+                }
+                guard let found = row else { continue }
+                if DXConfig.hasSecondPrecision(found.taskStart), let ms = DXConfig.parseServerTime(found.taskStart) {
+                    products[i].startRaw = found.taskStart
+                    products[i].startAtMs = ms
+                }
+                if let rc = found.remainCount { products[i].remainCount = rc }
+                if let tc = found.taskCount, tc >= 0 { products[i].taskCount = tc }
+                if let ir = found.isRemain { products[i].isRemain = ir }
+            }
+        }
+    }
+
+    /// 拉取全部「即将开始」商品（关键词提醒扫描用），按 100 条一页翻完，最多 8 页。
+    /// 默认不逐条补全精确时间（商品多时太慢）；命中关键词后对命中商品单独调用 enrichPreciseStart 补全到秒。
+    static func fetchAllUpcoming(preciseStart: Bool = false) async throws -> [Product] {
         var all: [Product] = []
         var seen = Set<String>()
         var pageNo = 1
         while pageNo <= 8 {
-            let page = try await fetchProducts(status: 2, keywords: "", pageNo: pageNo, pageSize: 100)
+            let page = try await fetchProducts(status: 2, keywords: "", pageNo: pageNo, pageSize: 100, preciseStart: preciseStart)
             for p in page.items where !seen.contains(p.tId) {
                 seen.insert(p.tId)
                 all.append(p)

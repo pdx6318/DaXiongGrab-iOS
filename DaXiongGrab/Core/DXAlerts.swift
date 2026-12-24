@@ -239,13 +239,34 @@ final class DXKeywordAlerts {
         var dxFailed = false
 
         do {
-            let all = try await DXAPI.fetchAllUpcoming()
+            // 先不补全精确时间（列表接口只有分钟，全量逐条查详情太慢）；命中关键词后再对命中商品补全到秒
+            let all = try await DXAPI.fetchAllUpcoming(preciseStart: false)
             let upcoming = all.filter { $0.startAtMs == 0 || $0.startAtMs > now - 60_000 }
+            var hitProducts: [Product] = []
             for p in upcoming {
                 present.insert(p.tId)
                 let lower = p.title.lowercased()
                 if let kw = keywords.first(where: { lower.contains($0.lowercased()) }) {
                     matches.append(DXAlertMatch(tId: p.tId, title: p.title, startAtMs: p.startAtMs, keyword: kw, module: "dx"))
+                    hitProducts.append(p)
+                }
+            }
+            // 命中商品逐个调用 /pa/detail 补全精确到秒的开抢时间（站点页面要求的时间精确到秒）
+            if !hitProducts.isEmpty {
+                var precise = hitProducts
+                await DXAPI.enrichPreciseStart(&precise)
+                let preciseMap = Dictionary(precise.map { ($0.tId, $0.startAtMs) }, uniquingKeysWith: { a, _ in a })
+                var fixed = 0
+                for i in matches.indices where matches[i].module != "sl" {
+                    if let ms = preciseMap[matches[i].tId], ms > 0 {
+                        if matches[i].startAtMs != ms {
+                            matches[i].startAtMs = ms
+                            fixed += 1
+                        }
+                    }
+                }
+                if fixed > 0 {
+                    DXStore.shared.logSystem("提醒", "已补全 \(hitProducts.count) 个命中商品的精确开抢时间（精确到秒，修正 \(fixed) 个）")
                 }
             }
             summaryParts.append("大熊即将开始 \(upcoming.count) 个")
