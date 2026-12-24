@@ -10,7 +10,9 @@ private struct DXSnapshot: Codable {
     var keepAliveEnabled: Bool = true
     /// 后台保活总开关（用户手动开关，默认开启）
     var keepAliveUserEnabled: Bool? = nil
-    /// 后台定位保活通道开关（默认关闭）
+    /// 后台音频保活通道开关（默认开启，与定位二选一）
+    var audioKeepAliveEnabled: Bool? = nil
+    /// 后台定位保活通道开关（默认关闭，与音频二选一）
     var locationKeepAliveEnabled: Bool? = nil
     var alertSettings: DXAlertSettings?
     /// 账号近30天抢购上限（key = 账号 UUID 字符串），旧版数据缺失时为空
@@ -31,7 +33,9 @@ final class DXStore {
     var keepAliveEnabled: Bool = true
     /// 后台保活总开关（用户手动开关，默认开启）
     var keepAliveUserEnabled: Bool = true
-    /// 后台定位保活通道开关（默认关闭）
+    /// 后台音频保活通道开关（默认开启，与定位二选一）
+    var audioKeepAliveEnabled: Bool = true
+    /// 后台定位保活通道开关（默认关闭，与音频二选一）
     var locationKeepAliveEnabled: Bool = false
     /// 关键词提醒配置
     var alertSettings: DXAlertSettings = DXAlertSettings()
@@ -71,6 +75,7 @@ final class DXStore {
         jobs = jobs.filter { seenJobIDs.insert($0.id).inserted }
         keepAliveEnabled = snap.keepAliveEnabled
         keepAliveUserEnabled = snap.keepAliveUserEnabled ?? true
+        audioKeepAliveEnabled = snap.audioKeepAliveEnabled ?? true
         locationKeepAliveEnabled = snap.locationKeepAliveEnabled ?? false
         alertSettings = snap.alertSettings ?? DXAlertSettings()
         systemLogs = snap.systemLogs ?? []
@@ -120,6 +125,7 @@ final class DXStore {
         let snap = DXSnapshot(accounts: accounts, jobs: jobs, logs: logs, systemLogs: systemLogs,
                               keepAliveEnabled: keepAliveEnabled,
                               keepAliveUserEnabled: keepAliveUserEnabled,
+                              audioKeepAliveEnabled: audioKeepAliveEnabled,
                               locationKeepAliveEnabled: locationKeepAliveEnabled,
                               alertSettings: alertSettings,
                               grabLimits: grabLimits)

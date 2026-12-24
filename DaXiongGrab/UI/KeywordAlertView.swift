@@ -190,42 +190,54 @@ struct KeywordAlertView: View {
 
     private var introCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "bell.badge.fill")
-                        .foregroundStyle(AppTheme.brand)
-                    Text("关键词提醒")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .lineLimit(1)
-                    Text(enabled ? "已开启" : "已关闭")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(enabled ? AppTheme.state("success") : AppTheme.textHint)
-                    Spacer(minLength: 2)
-                    Image(systemName: introExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.semibold))
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { introExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bell.badge.fill")
+                            .foregroundStyle(AppTheme.brand)
+                        Text("关键词提醒")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        Text(enabled ? "已开启" : "已关闭")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(enabled ? AppTheme.state("success") : AppTheme.textHint)
+                        Image(systemName: introExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppTheme.textHint)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Toggle("", isOn: enabledBinding)
+                    .labelsHidden()
+                    .tint(AppTheme.brand)
+                    .scaleEffect(0.8)
+                    .frame(width: 40)
+                    .accessibilityLabel("开启关键词提醒")
+            }
+            if !introExpanded {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { introExpanded = true }
+                } label: {
+                    Text("展开查看说明")
+                        .font(.caption2)
                         .foregroundStyle(AppTheme.textHint)
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             if introExpanded {
-                Text("总开关：关闭后关键词、自动定时、检测状态、后台保活与 PushPlus 相关栏目都会隐藏。开启后在设定的检测时段内按间隔扫描大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启「命中后自动定时抢购」后，还会为勾选的账号自动定时（关键词命中商品优先定时）。开启后后台会保持运行以按时检测。")
+                Text("开启后在检测时段内按间隔扫描大熊「即将开始」与石榴即将开抢 / 有库存商品，标题含任一关键词即本机通知（填了 PushPlus 同步推送微信）；开启「命中后自动定时抢购」还会自动创建定时。关闭后相关栏目隐藏。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("后台说明：锁屏 / 切到后台时由「极低音量音频（人耳不可闻）+ 后台定位（默认关闭，需手动开启并授权「始终允许」）」保活维持进程运行。若从多任务界面上划彻底关闭 App，iOS 会终止普通 App 的进程，后台无法继续执行；此时开抢前 3 秒的定时提醒仍会弹出，点提醒会打开 App 并立即补抢（开抢后 30 秒内有效）。Quantumult X 能在上划后继续运行，是因为它常驻系统 VPN 扩展进程（Network Extension），本 App 不走 VPN 通道。")
+                Text("后台保活：锁屏 / 切后台时由保活通道维持运行；上划彻底关闭 App 后会被系统终止，靠开抢前提醒点击补抢。")
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textHint)
                     .fixedSize(horizontal: false, vertical: true)
-                Toggle(isOn: enabledBinding) {
-                    Text("开启关键词提醒")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(AppTheme.textPrimary)
-                }
-                .tint(AppTheme.brand)
 
                 if enabled {
                     Divider()
@@ -784,7 +796,15 @@ struct KeywordAlertView: View {
                     .frame(height: 200)
                     .background(AppTheme.logBG)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .onChange(of: store.systemLogs.count) { _, _ in
+                    .defaultScrollAnchor(.bottom)
+                    .onAppear {
+                        guard let last = store.systemLogs.last else { return }
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 80_000_000)
+                            withAnimation(.none) { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                    }
+                    .onChange(of: store.systemLogs.last?.id) { _, _ in
                         if let last = store.systemLogs.last {
                             withAnimation(.none) { proxy.scrollTo(last.id, anchor: .bottom) }
                         }
@@ -838,7 +858,12 @@ struct KeywordAlertView: View {
                     keepAliveRow(icon: "speaker.wave.2.fill",
                                  title: "低音量音频",
                                  state: ka.audioStateText,
-                                 ok: ka.isActive && ka.isPlaying)
+                                 ok: store.audioKeepAliveEnabled && ka.isActive && ka.isPlaying,
+                                 toggle: Binding(
+                                    get: { store.audioKeepAliveEnabled },
+                                    set: { DXKeepAlive.shared.setAudioEnabled($0) }
+                                 ),
+                                 toggleLabel: "音频保活开关")
                     keepAliveRow(icon: "location.fill",
                                  title: "后台定位（始终允许）",
                                  state: store.locationKeepAliveEnabled ? ka.location.statusText : "已关闭",
@@ -848,7 +873,7 @@ struct KeywordAlertView: View {
                                     set: { DXKeepAlive.shared.setLocationEnabled($0) }
                                  ),
                                  toggleLabel: "后台定位保活开关")
-                    Text("不使用 VPN：由低音量音频（±1 LSB 极低振幅，人耳不可闻）+ 后台定位（默认关闭）两条通道维持进程，有定时任务或关键词提醒时自动启动保活。右上角为后台保活总开关；定位行右侧开关可单独开启/关闭后台定位通道，开启后点「授权保活权限」把定位设为「始终允许」。锁屏 / 切到后台可保持运行；从多任务界面上划彻底关闭 App 后普通 App 仍会被系统终止，此时靠提醒点击补抢。")
+                    Text("不使用 VPN。音频 / 定位二选一，开启一个会关闭另一个，均关闭则不做保活。上划彻底关闭 App 后系统会终止进程，靠提醒点击补抢。")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textHint)
                         .fixedSize(horizontal: false, vertical: true)

@@ -2,13 +2,13 @@ import AVFoundation
 import CoreLocation
 import UIKit
 
-/// 后台保活（不使用 VPN / Network Extension）：
-/// 1) 极低振幅白噪音（UIBackgroundModes=audio）保持音频会话活跃，人耳不可闻；
+/// 后台保活（不使用 VPN / Network Extension）：音频与定位两条通道二选一（默认音频）
+/// 1) 极低振幅静音白噪音（UIBackgroundModes=audio，volume 0.001）保持音频会话活跃，人耳不可闻；
 /// 2) 后台定位（UIBackgroundModes=location，需「始终允许」）持续位置更新让进程一直获得后台运行时间，
-///    并注册显著位置变化，进程被系统回收后还能被重新拉起；默认关闭，可在设置页打开。
+///    并注册显著位置变化，进程被系统回收后还能被重新拉起。
 ///
-/// 两条通道同时开启，任意一条被系统打断（来电占用音频、定位权限仅使用期间等）时，
-/// 其余通道仍能让 App 保持运行；看门狗每 2 秒检查并自动修复。
+/// 两条通道互斥：开启其中一条会自动关闭另一条；均关闭时不做保活。
+/// 看门狗每 2 秒检查当前开启的通道并自动修复。
 ///
 /// 注意：从多任务界面上划「强制退出」仍会终止普通 App 进程（这是 Apple 对非 VPN 扩展 App 的系统限制），
 /// 此时依靠开抢前 3 秒的定时提醒点击补抢 / 重新打开 App 后 30 秒内补抢。
@@ -28,11 +28,14 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
 
     var isPlaying: Bool { player?.isPlaying == true }
 
+    /// 音频通道是否开启（与定位二选一）
+    private var audioEnabled: Bool { DXStore.shared.audioKeepAliveEnabled }
     private var locationEnabled: Bool { DXStore.shared.locationKeepAliveEnabled }
 
     /// 音频通道状态文案
     var audioStateText: String {
-        if !isActive { return "未启用" }
+        if !audioEnabled { return "已关闭" }
+        if !isActive { return "待命" }
         return isPlaying ? "运行中" : "重启中"
     }
 
@@ -108,9 +111,14 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
         isActive = true
         restartCount = 0
         if !wasActive {
-            keepLog("启动后台保活（\(locationEnabled ? "低音量音频 + 后台定位" : "低音量音频")）")
+            let channel = audioEnabled ? "极低音量音频" : (locationEnabled ? "后台定位" : "无可用通道")
+            keepLog("启动后台保活（\(channel)）")
         }
-        startInternal(reason: "start")
+        if audioEnabled {
+            startInternal(reason: "start")
+        } else {
+            stopAudio(deactivateSession: true)
+        }
         if locationEnabled {
             location.start()
         } else {
@@ -128,13 +136,20 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
         isActive = false
         watchdog?.invalidate()
         watchdog = nil
-        player?.stop()
-        player?.delegate = nil
-        player = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        stopAudio(deactivateSession: true)
         location.stop()
         UIApplication.shared.isIdleTimerDisabled = false
         keepLog("停止后台保活（音频 / 定位）")
+    }
+
+    /// 停止并释放音频播放器与音频会话
+    private func stopAudio(deactivateSession: Bool) {
+        player?.stop()
+        player?.delegate = nil
+        player = nil
+        if deactivateSession {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     /// 请求后台保活所需权限：定位「始终允许」（需先在保活卡片中打开定位通道开关）
@@ -154,8 +169,34 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
         keepLog(enabled ? "用户开启后台保活总开关" : "用户关闭后台保活总开关（保活已停止）")
     }
 
-    /// 后台定位保活通道开关（默认关闭）：打开后参与保活并在需要时请求定位权限
+    /// 音频保活通道开关：打开时自动关闭定位（二选一）
+    func setAudioEnabled(_ enabled: Bool) {
+        if enabled {
+            DXStore.shared.locationKeepAliveEnabled = false
+            location.stop()
+        }
+        DXStore.shared.audioKeepAliveEnabled = enabled
+        DXStore.shared.save()
+        if enabled {
+            if isActive {
+                restartCount = 0
+                startInternal(reason: "用户开启音频通道")
+            } else {
+                keepLog("用户开启音频保活通道（有定时任务或关键词提醒时生效）")
+            }
+        } else {
+            stopAudio(deactivateSession: true)
+            keepLog("用户关闭音频保活通道")
+        }
+        DXScheduler.shared.syncKeepAlive()
+    }
+
+    /// 后台定位保活通道开关：打开时自动关闭音频（二选一）
     func setLocationEnabled(_ enabled: Bool) {
+        if enabled {
+            DXStore.shared.audioKeepAliveEnabled = false
+            stopAudio(deactivateSession: true)
+        }
         DXStore.shared.locationKeepAliveEnabled = enabled
         DXStore.shared.save()
         if enabled {
@@ -168,12 +209,13 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
             location.stop()
             keepLog("用户关闭后台定位保活通道")
         }
+        DXScheduler.shared.syncKeepAlive()
     }
 
     /// 进入后台 / 回到前台时确认各通道仍在运行（定时任务等待期才需要）
     func ensureRunning() {
         guard isActive else { return }
-        if player?.isPlaying != true {
+        if audioEnabled && player?.isPlaying != true {
             restartIfNeeded(reason: "ensureRunning")
         }
         if locationEnabled {
@@ -184,20 +226,20 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
     /// 进入后台后立即复检，并在 1.5 秒 / 6 秒后再补检两次，避免刚切后台通道被系统停掉无人重启
     func reassertAfterBackground() {
         guard isActive else { return }
-        if player?.isPlaying != true {
+        if audioEnabled && player?.isPlaying != true {
             restartIfNeeded(reason: "进入后台确认")
         }
         if locationEnabled { location.ensureRunning() }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard let self = self, self.isActive else { return }
-            self.restartIfNeeded(reason: "进后台 1.5 秒复检")
+            if self.audioEnabled { self.restartIfNeeded(reason: "进后台 1.5 秒复检") }
             if self.locationEnabled { self.location.ensureRunning() }
         }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             guard let self = self, self.isActive else { return }
-            self.restartIfNeeded(reason: "进后台 6 秒复检")
+            if self.audioEnabled { self.restartIfNeeded(reason: "进后台 6 秒复检") }
             if self.locationEnabled { self.location.ensureRunning() }
             self.keepLog("进后台 6 秒复检 · \(self.channelSummary)")
         }
@@ -205,11 +247,11 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
 
     private func startWatchdog() {
         watchdog?.invalidate()
-        // 每 2 秒检查一次：音频 / 定位任一异常就立刻重启
+        // 每 2 秒检查一次：当前开启的音频 / 定位通道异常就立刻重启
         let timer = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self = self, self.isActive else { return }
-                if self.player?.isPlaying != true {
+                if self.audioEnabled && self.player?.isPlaying != true {
                     self.restartIfNeeded(reason: "watchdog 检测到未播放")
                 }
                 if self.locationEnabled { self.location.checkAlive() }
@@ -220,7 +262,7 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
     }
 
     private func restartIfNeeded(reason: String) {
-        guard isActive else { return }
+        guard isActive, audioEnabled else { return }
         if player?.isPlaying == true { return }
         restartCount += 1
         if restartCount <= 5 || restartCount % 30 == 0 {
@@ -230,15 +272,13 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
     }
 
     private func hardRestart(reason: String) {
-        guard isActive else { return }
-        player?.stop()
-        player?.delegate = nil
-        player = nil
+        guard isActive, audioEnabled else { return }
+        stopAudio(deactivateSession: false)
         startInternal(reason: reason)
     }
 
     private func startInternal(reason: String, throttleFailureLog: Bool = false) {
-        guard isActive else { return }
+        guard isActive, audioEnabled else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -250,8 +290,9 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
             let p = try AVAudioPlayer(contentsOf: url)
             p.delegate = self
             p.numberOfLoops = -1
-            // 与旧版一致：音频文件本身只有 ±1 LSB 振幅（约 -90dB），人耳完全不可闻
-            p.volume = 1.0
+            // 音频文件本身只有 ±1 LSB 振幅（约 -90dBFS），再叠加 0.001 播放音量（约 -60dB）
+            // 实际输出约 -150dBFS，任何设备 / 耳机上都完全不可闻
+            p.volume = 0.001
             p.prepareToPlay()
             let ok = p.play()
             player = p
@@ -263,6 +304,7 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
                 keepLog("保活音频已恢复播放（\(reason)）")
             } else {
                 keepLog("保活音频开始播放（\(reason)，极低音量人耳不可闻，时长 \(String(format: "%.1f", p.duration)) 秒）")
+
             }
         } catch {
             player = nil
