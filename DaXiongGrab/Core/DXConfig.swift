@@ -18,8 +18,10 @@ enum DXConfig {
 
     static let concurrency = 5
     static let durationSec = 8
-    /// 开抢前 3 秒启动请求
-    static let earlyMs: Int64 = 3000
+    /// 开抢前 2 秒启动请求
+    static let earlyMs: Int64 = 2000
+    /// 提前启动的秒数（仅用于文案展示）
+    static var earlySec: Int64 { earlyMs / 1000 }
     /// 提前 5 分钟重新校准服务器时钟
     static let preWakeMs: Int64 = 5 * 60_000
     /// 预热窗口内（开抢前 8 秒）复验 Cookie

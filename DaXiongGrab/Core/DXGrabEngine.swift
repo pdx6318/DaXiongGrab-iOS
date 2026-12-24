@@ -64,6 +64,7 @@ enum DXGrabEngine {
 
     static func run(accountID: UUID, productID: String, session: String, accountName: String,
                     durationSec: Int = DXConfig.durationSec,
+                    startAtMs: Int64 = 0,
                     log: @escaping @Sendable (String) -> Void) async -> GrabResult {
         clearCancel(accountID: accountID)
         let coordinator = Coordinator()
@@ -106,6 +107,11 @@ enum DXGrabEngine {
                             return
                         }
                         if let keyword = DXAPI.matchStopKeyword(body, usermsg: usermsg) {
+                            // 提前启动时站点可能还会提示「活动暂未上线，敬请期待!」，
+                            // 未到开抢时刻前不结束任务，继续等到点再抢，避免提前启动被误判为终止
+                            if startAtMs > 0 && DXClock.shared.nowServerMs() < startAtMs {
+                                continue
+                            }
                             log("\(stamp()) 命中「\(keyword)」，已停止抢购")
                             coordinator.stop(with: .stopKeyword(keyword))
                             return

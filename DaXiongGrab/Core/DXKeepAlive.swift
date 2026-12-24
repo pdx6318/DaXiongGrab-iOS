@@ -11,7 +11,7 @@ import UIKit
 /// 看门狗每 2 秒检查当前开启的通道并自动修复。
 ///
 /// 注意：从多任务界面上划「强制退出」仍会终止普通 App 进程（这是 Apple 对非 VPN 扩展 App 的系统限制），
-/// 此时依靠开抢前 3 秒的定时提醒点击补抢 / 重新打开 App 后 30 秒内补抢。
+/// 此时依靠开抢前 2 秒的定时提醒点击补抢 / 重新打开 App 后 30 秒内补抢。
 @MainActor
 final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
     static let shared = DXKeepAlive()

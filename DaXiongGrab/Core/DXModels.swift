@@ -66,7 +66,7 @@ struct Account: Codable, Identifiable, Equatable {
     var phone: String = ""
     var password: String = ""
     var state: AccountState = .idle
-    /// 定时目标（开抢前 3 秒，服务器 epoch 毫秒）
+    /// 定时目标（开抢前 2 秒，服务器 epoch 毫秒）
     var targetServerAt: Int64 = 0
     var statusNote: String = ""
 
@@ -90,7 +90,7 @@ struct ScheduledJob: Codable, Identifiable, Equatable {
     var label: String
     var productID: String
     var productTitle: String
-    /// 开抢时刻 - 3 秒（服务器 epoch 毫秒）
+    /// 开抢时刻 - 2 秒（服务器 epoch 毫秒）
     var targetServerAt: Int64
     var durationSec: Int
     var createdAt: Date

@@ -490,9 +490,14 @@ final class DXKeywordAlerts {
             if slAccounts.isEmpty {
                 dxStore.logSystem("提醒", "自动定时：石榴命中 \(zeroMatches.count + trialMatches.count) 个商品，但没有可用的石榴账号（未勾选 / 未就绪），已跳过")
             } else {
-                let ids = slAccounts.map { $0.id }
-                let names = slAccounts.map { slStore.displayName($0) }.joined(separator: "、")
-                let probe = slAccounts.first
+                // 石榴自动定时最多取前 3 个就绪账号，账号过多同时开抢会卡顿
+                let picked = Array(slAccounts.prefix(3))
+                let ids = picked.map { $0.id }
+                let names = picked.map { slStore.displayName($0) }.joined(separator: "、")
+                if slAccounts.count > 3 {
+                    dxStore.logSystem("提醒", "自动定时：石榴最多取前 3 个账号开抢（已勾选 \(slAccounts.count) 个，本次使用：\(names)）")
+                }
+                let probe = picked.first
 
                 for m in zeroMatches {
                     guard let p = zeroMap[m.tId] else { continue }

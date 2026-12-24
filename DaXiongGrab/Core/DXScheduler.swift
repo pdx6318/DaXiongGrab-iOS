@@ -13,7 +13,7 @@ enum DXScheduleCheckResult: Equatable {
 }
 
 /// 定时与抢购调度中心：对齐安卓 GrabScheduler + GrabService 的核心口径。
-/// 开抢前 3 秒启动、提前 5 分钟重校时钟、开抢前 8 秒复验 Cookie、迟到 1 秒放弃、静音音频保活。
+/// 开抢前 2 秒启动、提前 5 分钟重校时钟、开抢前 8 秒复验 Cookie、迟到 1 秒放弃、静音音频保活。
 @MainActor
 @Observable
 final class DXScheduler {
@@ -214,7 +214,7 @@ final class DXScheduler {
         DXStore.shared.log(name, "\(DXClock.shared.stamp()) \(reason)：定时 \(DXConfig.formatClock(job.targetServerAt)) 已过点，立即补抢「\(title)」（\(lateText)）")
         DXStore.shared.logSystem("保活", "\(reason)：为 \(name) 补抢「\(title)」（\(lateText)）")
         syncKeepAlive()
-        launchEngine(accountID: job.accountID, session: session, name: name, productID: job.productID)
+        launchEngine(accountID: job.accountID, session: session, name: name, productID: job.productID, startAtMs: job.startServerAt)
         return true
     }
 
@@ -224,7 +224,7 @@ final class DXScheduler {
         "该账号近30天抢购已达上限，\(limit.untilDateText) 前不参与抢购/定时"
     }
 
-    /// 从 0元购预告列表点选商品后定时（开抢前 3 秒）。同一账号最多同时 2 条定时（按时间先后执行），
+    /// 从 0元购预告列表点选商品后定时（开抢前 2 秒）。同一账号最多同时 2 条定时（按时间先后执行），
     /// 同一触发时刻不允许重复。返回是否成功加入队列。
     /// priority = true 表示来自「关键词命中自动定时」：优先定时，不占每账号 2 个手动定时的上限，
     /// 仍按开抢时间排序（队列内部始终按 targetServerAt 升序执行）。
@@ -284,9 +284,9 @@ final class DXScheduler {
         waitingJobIDs.insert(job.id)
         DXNotifications.shared.scheduleBackup(for: job, accountName: job.label)
         if priority {
-            DXStore.shared.log(job.label, "已为 \(job.label) 关键词优先定时：\(DXConfig.formatClock(product.startAtMs)) 开抢（提前 3 秒，\(DXConfig.formatClock(target)) 启动）· 队列共 \(queue.count) 项")
+            DXStore.shared.log(job.label, "已为 \(job.label) 关键词优先定时：\(DXConfig.formatClock(product.startAtMs)) 开抢（提前 \(DXConfig.earlySec) 秒，\(DXConfig.formatClock(target)) 启动）· 队列共 \(queue.count) 项")
         } else {
-            DXStore.shared.log(job.label, "已为 \(job.label) 定时：\(DXConfig.formatClock(product.startAtMs)) 开抢（提前 3 秒，\(DXConfig.formatClock(target)) 启动）· 手动队列 \(manualCount + 1)/2")
+            DXStore.shared.log(job.label, "已为 \(job.label) 定时：\(DXConfig.formatClock(product.startAtMs)) 开抢（提前 \(DXConfig.earlySec) 秒，\(DXConfig.formatClock(target)) 启动）· 手动队列 \(manualCount + 1)/2")
         }
         startWaitTask(job)
         syncKeepAlive()
@@ -561,9 +561,9 @@ final class DXScheduler {
         DXStore.shared.updateAccount(account)
         runningAccountIDs.insert(job.accountID)
         let lag = now - target
-        DXStore.shared.log(name, "\(DXClock.shared.stamp()) 定时 \(DXConfig.formatClock(target)) 已到（提前 3 秒）开始抢购 · 启动偏差 \(lag >= 0 ? "+" : "")\(lag) 毫秒" + (queuedWaitMs > 0 ? " · 队列等待 \(queuedWaitMs / 1000) 秒" : ""))
+        DXStore.shared.log(name, "\(DXClock.shared.stamp()) 定时 \(DXConfig.formatClock(target)) 已到（提前 \(DXConfig.earlySec) 秒）开始抢购 · 启动偏差 \(lag >= 0 ? "+" : "")\(lag) 毫秒" + (queuedWaitMs > 0 ? " · 队列等待 \(queuedWaitMs / 1000) 秒" : ""))
         syncKeepAlive()
-        launchEngine(accountID: job.accountID, session: session, name: name, productID: job.productID)
+        launchEngine(accountID: job.accountID, session: session, name: name, productID: job.productID, startAtMs: job.startServerAt)
     }
 
     /// 准点等待：先用可取消的 Task.sleep 粗睡到目标前 1.5 秒，再把剩余时间映射到单调时钟，
@@ -602,7 +602,7 @@ final class DXScheduler {
 
     // MARK: - 抢购执行与结果
 
-    private func launchEngine(accountID: UUID, session: String, name: String, productID: String, retry: Bool = false) {
+    private func launchEngine(accountID: UUID, session: String, name: String, productID: String, startAtMs: Int64 = 0, retry: Bool = false) {
         engineTasks[accountID] = Task { [weak self] in
             guard let self = self else { return }
             let result = await DXGrabEngine.run(
@@ -611,6 +611,7 @@ final class DXScheduler {
                 session: session,
                 accountName: name,
                 durationSec: DXConfig.durationSec,
+                startAtMs: startAtMs,
                 log: { line in
                     Task { @MainActor in DXStore.shared.log(name, line) }
                 }

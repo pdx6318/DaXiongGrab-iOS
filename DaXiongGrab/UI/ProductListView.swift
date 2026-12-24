@@ -506,7 +506,7 @@ struct ProductListView: View {
             if okCount > 0 {
                 onScheduled()
                 let skipText = skipped > 0 ? " · 跳过 \(skipped) 个（手动定时已满 2 个/同时间已定时/不可用）" : ""
-                showToast("已定时：\(DXConfig.formatProductStart(product.startAtMs)) 开抢（提前 3 秒，\(okCount) 个账号）\(skipText)")
+                showToast("已定时：\(DXConfig.formatProductStart(product.startAtMs)) 开抢（提前 \(DXConfig.earlySec) 秒，\(okCount) 个账号）\(skipText)")
             } else {
                 showToast("没有可定时账号（未登录 / 正在抢购 / 已有 2 个手动定时 / 该时间已定时）")
             }
