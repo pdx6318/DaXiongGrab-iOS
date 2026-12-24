@@ -60,6 +60,7 @@ struct SLHomeView: View {
     @State private var nicknamesRefreshed = false
     @State private var showDisclaimer = false
     @State private var showOffsetSheet = false
+    @State private var showCancelSheet = false
     @State private var toast = ""
     @State private var toastTask: Task<Void, Never>?
 
@@ -103,6 +104,9 @@ struct SLHomeView: View {
             }
             .sheet(isPresented: $showOffsetSheet) {
                 SLGrabOffsetSheet()
+            }
+            .sheet(isPresented: $showCancelSheet) {
+                SLCancelScheduleSheet()
             }
             .sheet(isPresented: $showDisclaimer) {
                 disclaimerSheet
@@ -172,6 +176,26 @@ struct SLHomeView: View {
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
+                Spacer(minLength: 4)
+                if grabWaiting > 0 || trialWaiting > 0 {
+                    Button {
+                        showCancelSheet = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption2)
+                            Text("取消定时")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(AppTheme.state("error"))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(AppTheme.state("error").opacity(0.12))
+                        .clipShape(Capsule())
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             Text(subtitle)
                 .font(.caption)
@@ -251,7 +275,7 @@ struct SLHomeView: View {
                             Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(AppTheme.textHint)
-                            Text("已登录 \(store.accounts.filter { $0.isReady }.count)")
+                            Text("已登录 \(store.accounts.filter { $0.isReady }.count) 个账号")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.textPrimary)
                                 .lineLimit(1)

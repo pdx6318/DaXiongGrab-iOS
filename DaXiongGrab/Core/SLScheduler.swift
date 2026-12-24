@@ -321,29 +321,35 @@ final class SLScheduler {
             return
         }
 
-        // 6) 认领任务（从存储移除，保证不会重复执行）
-        guard store.grabTask(id) != nil else {
+        // 6) 认领任务（从存储移除，保证不会重复执行）。
+        // 以存储中最新的任务为准：等待期间用户可能在「取消定时」里移除了个别账号
+        guard let current = store.grabTask(id) else {
             store.log("抢购", "已取消 0 元抢购预约：「\(title)」（到点前取消，未发起抢购）")
             return
         }
         store.removeGrabTask(id)
         SLNotifications.shared.cancelGrabBackup(activityId: id)
-        let who = task.accountIDs.isEmpty ? "全部就绪账号（旧版预约未指定）" : "所选账号 \(task.accountIDs.count) 个"
+        let selectedIDs = current.accountIDs
+        let who = selectedIDs.isEmpty ? "全部就绪账号（旧版预约未指定）" : "所选账号 \(selectedIDs.count) 个"
         store.log("抢购", "⚡ 「\(title)」预约时刻 \(SLConfig.fullDateTime(target)) 已到（误差 \(overMs >= 0 ? "+" : "")\(overMs)ms，\(who)），开始抢购")
         runningActivityIDs.insert(id)
         waitingGrabIDs.remove(id)
         syncKeepAlive()
 
-        let sum = await executeGrab(activityId: id, title: title, img: task.img, platform: task.platform,
-                                    selectedIDs: task.accountIDs, prewarm: boxes)
+        let sum = await executeGrab(activityId: id, title: title,
+                                    img: current.img.isEmpty ? task.img : current.img,
+                                    platform: current.platform.isEmpty ? task.platform : current.platform,
+                                    selectedIDs: selectedIDs, prewarm: boxes)
         runningActivityIDs.remove(id)
         store.log("抢购", "⚡ 0元抢购「\(title)」结束：成功 \(sum.success) · 失败 \(sum.failed)")
     }
 
     private func prewarmTargets(task: SLGrabTask) -> [SLAccount] {
         let all = SLStore.shared.accounts
-        let selectAll = task.accountIDs.isEmpty
-        return all.filter { $0.isReady && (selectAll || task.accountIDs.contains($0.id)) }
+        // 以存储中最新的参与账号为准（等待期间可能在「取消定时」里移除了个别账号）
+        let ids = SLStore.shared.grabTask(task.activityId)?.accountIDs ?? task.accountIDs
+        let selectAll = ids.isEmpty
+        return all.filter { $0.isReady && (selectAll || ids.contains($0.id)) }
     }
 
     private func prewarmOne(task: SLGrabTask, account acc: SLAccount, box: SLPrewarmBox) async {
@@ -540,6 +546,55 @@ final class SLScheduler {
         trialWaitTasks[job.activityId] = Task { [weak self] in
             await self?.runTrialJob(activityId: job.activityId)
         }
+    }
+
+    /// 用户手动「全部取消定时」：取消全部等待中的 0元抢购预约与试用定时申请
+    func cancelAllWaiting() {
+        let store = SLStore.shared
+        let grabIds = store.grabTasks.map { $0.activityId }
+        for id in grabIds { cancelGrab(id) }
+        let trialIds = store.trialJobs.map { $0.activityId }
+        for id in trialIds { cancelTrialJob(id) }
+        if !grabIds.isEmpty || !trialIds.isEmpty {
+            store.log("石榴", "已取消全部等待中的定时任务（0元 \(grabIds.count) 个 · 试用 \(trialIds.count) 个）")
+        }
+        syncKeepAlive()
+    }
+
+    /// 用户手动「取消勾选账号的定时」：把选中账号从等待中的 0元预约 / 试用定时中移除；
+    /// 某条任务移除后没有剩余账号时整条取消。等待中的任务执行前会重新读取存储里的最新账号列表，移除立即生效。
+    func cancelWaitingAccounts(_ accountIDs: Set<UUID>) {
+        let store = SLStore.shared
+        guard !accountIDs.isEmpty else { return }
+        let names = namesOf(Array(accountIDs))
+        // 0元抢购预约
+        for task in store.grabTasks {
+            guard task.accountIDs.contains(where: { accountIDs.contains($0) }) else { continue }
+            let kept = task.accountIDs.filter { !accountIDs.contains($0) }
+            if kept.isEmpty {
+                cancelGrab(task.activityId)
+            } else {
+                var updated = task
+                updated.accountIDs = kept
+                store.upsertGrabTask(updated)
+                SLNotifications.shared.cancelGrabBackup(activityId: task.activityId)
+                SLNotifications.shared.scheduleGrabBackup(for: updated, names: namesOf(kept))
+                store.log("抢购", "已取消 \(names) 的 0 元抢购预约「\(task.displayTitle)」，剩余 \(kept.count) 个账号继续等待")
+            }
+        }
+        // 试用定时申请
+        for job in store.trialJobs {
+            guard job.accountIDs.contains(where: { accountIDs.contains($0) }) else { continue }
+            let kept = job.accountIDs.filter { !accountIDs.contains($0) }
+            if kept.isEmpty {
+                cancelTrialJob(job.activityId)
+            } else if let idx = store.trialJobs.firstIndex(where: { $0.activityId == job.activityId }) {
+                store.trialJobs[idx].accountIDs = kept
+                store.save()
+                store.log("石榴", "已取消 \(names) 的定时申请「\(job.displayTitle)」，剩余 \(kept.count) 个账号继续等待")
+            }
+        }
+        syncKeepAlive()
     }
 
     /// 对单个账号申请一次（含登录失效自动重登并重试一次）

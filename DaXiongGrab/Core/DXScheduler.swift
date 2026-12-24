@@ -453,6 +453,24 @@ final class DXScheduler {
         syncKeepAlive()
     }
 
+    /// 用户手动「全部取消定时」：取消所有账号等待中的定时任务（含关键词自动定时）
+    func cancelAllJobs() {
+        let ids = Set(DXStore.shared.jobs.map { $0.accountID })
+        guard !ids.isEmpty else { return }
+        for id in ids { cancelJob(accountID: id) }
+        DXStore.shared.logSystem("定时", "已取消全部定时任务（\(ids.count) 个账号）")
+        syncKeepAlive()
+    }
+
+    /// 用户手动「取消勾选账号的定时」：逐个取消选中账号的全部等待定时任务
+    func cancelJobs(accountIDs: Set<UUID>) {
+        guard !accountIDs.isEmpty else { return }
+        for id in accountIDs where !DXStore.shared.jobs(for: id).isEmpty {
+            cancelJob(accountID: id)
+        }
+        syncKeepAlive()
+    }
+
     private func cancelWaitTask(_ job: ScheduledJob) {
         waitTasks[job.id]?.cancel()
         waitTasks.removeValue(forKey: job.id)

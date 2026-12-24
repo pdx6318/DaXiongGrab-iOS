@@ -31,6 +31,7 @@ struct ContentView: View {
     @State private var resultNotice: DXResultNotice?
     @State private var toastText = ""
     @State private var checkingScheduleFor: UUID?
+    @State private var showCancelSheet = false
 
     private var scheduler: DXScheduler { DXScheduler.shared }
 
@@ -76,6 +77,9 @@ struct ContentView: View {
             }
             .sheet(item: $editingAccount) { acc in
                 DXAccountSheet(editing: acc)
+            }
+            .sheet(isPresented: $showCancelSheet) {
+                DXCancelScheduleSheet()
             }
             .sheet(isPresented: $showDisclaimer) {
                 NavigationStack {
@@ -175,6 +179,26 @@ struct ContentView: View {
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                if waiting > 0 || !store.jobs.isEmpty {
+                    Button {
+                        showCancelSheet = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption2)
+                            Text("取消定时")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(AppTheme.state("error"))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(AppTheme.state("error").opacity(0.12))
+                        .clipShape(Capsule())
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             Text(subtitle)
                 .font(.caption)
@@ -248,7 +272,7 @@ struct ContentView: View {
                             Image(systemName: accountsCollapsed ? "chevron.right" : "chevron.down")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(AppTheme.textHint)
-                            Text("已登录 \(store.accounts.filter { $0.hasSession }.count)")
+                            Text("已登录 \(store.accounts.filter { $0.hasSession }.count) 个账号")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(AppTheme.textPrimary)
                                 .lineLimit(1)
@@ -409,5 +433,382 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: .slSelectTab)) { _ in
             selectedTab = 1
         }
+    }
+}
+
+
+// MARK: - 取消定时（大熊）
+
+private struct DXJobGroup: Identifiable {
+    let account: Account
+    let jobs: [ScheduledJob]
+    var id: UUID { account.id }
+}
+
+/// 大熊「取消定时」面板：点状态卡「取消定时」标签进入，可全部取消或勾选账号取消
+struct DXCancelScheduleSheet: View {
+    @Bindable private var store = DXStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<UUID> = []
+    @State private var confirmAll = false
+    @State private var confirmSelected = false
+
+    private var scheduler: DXScheduler { DXScheduler.shared }
+
+    private var groups: [DXJobGroup] {
+        store.accounts.compactMap { acc in
+            let jobs = store.jobs(for: acc.id).sorted { $0.startServerAt < $1.startServerAt }
+            return jobs.isEmpty ? nil : DXJobGroup(account: acc, jobs: jobs)
+        }
+    }
+
+    private var totalJobs: Int { groups.reduce(0) { $0 + $1.jobs.count } }
+
+    private var selectedNames: String {
+        groups.filter { selected.contains($0.account.id) }
+            .map { store.displayName($0.account) }
+            .joined(separator: "、")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if groups.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.largeTitle)
+                            .foregroundStyle(AppTheme.textHint)
+                        Text("当前没有等待中的定时任务")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(AppTheme.bg)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Button {
+                                    confirmAll = true
+                                } label: {
+                                    Label("全部取消", systemImage: "xmark.circle")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(AppTheme.state("error"))
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 36)
+                                        .background(AppTheme.state("error").opacity(0.12))
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    confirmSelected = true
+                                } label: {
+                                    Label("取消勾选账号（\(selected.count)）", systemImage: "checkmark.circle")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(selected.isEmpty ? AppTheme.textHint : .white)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 36)
+                                        .background(selected.isEmpty ? AppTheme.secondaryButtonBG : AppTheme.brand)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(selected.isEmpty)
+                            }
+                            ForEach(groups) { g in
+                                groupCard(g)
+                            }
+                            Text("勾选账号后点「取消勾选账号」可取消该账号的全部定时（含关键词自动定时）；点「全部取消」清空所有账号等待中的定时。")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textHint)
+                        }
+                        .padding()
+                    }
+                    .background(AppTheme.bg)
+                }
+            }
+            .navigationTitle("取消定时")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .alert("取消全部定时？", isPresented: $confirmAll) {
+                Button("取消", role: .cancel) {}
+                Button("全部取消", role: .destructive) {
+                    scheduler.cancelAllJobs()
+                    selected.removeAll()
+                    dismiss()
+                }
+            } message: {
+                Text("将取消所有账号共 \(totalJobs) 个等待中的定时任务。")
+            }
+            .alert("取消所选账号的定时？", isPresented: $confirmSelected) {
+                Button("取消", role: .cancel) {}
+                Button("取消所选", role: .destructive) {
+                    scheduler.cancelJobs(accountIDs: selected)
+                    selected.removeAll()
+                    if groups.isEmpty { dismiss() }
+                }
+            } message: {
+                Text("将取消以下账号的全部定时任务：\(selectedNames)")
+            }
+        }
+    }
+
+    private func groupCard(_ g: DXJobGroup) -> some View {
+        let isSelected = selected.contains(g.account.id)
+        let next = g.jobs.map { $0.targetServerAt }.min()
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if isSelected { selected.remove(g.account.id) } else { selected.insert(g.account.id) }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.subheadline)
+                        .foregroundStyle(isSelected ? AppTheme.brand : AppTheme.textHint)
+                    Text(store.displayName(g.account))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("定时 \(g.jobs.count) 个")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppTheme.state("info"))
+                    if let t = next {
+                        Text("· \(DXConfig.formatClock(t))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            ForEach(g.jobs) { job in
+                HStack(spacing: 6) {
+                    Image(systemName: "clock")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textHint)
+                    Text("\(job.isPriority ? "★ 关键词优先 · " : "")\(job.startServerAt > 0 ? DXConfig.formatClock(job.startServerAt) : "--:--:--") 开抢 · \(job.productTitle.isEmpty ? "商品 \(job.productID)" : job.productTitle)")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 22)
+            }
+        }
+        .padding(10)
+        .background(AppTheme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+// MARK: - 取消定时（石榴）
+
+private struct SLWaitingGroup: Identifiable {
+    let id: String
+    let name: String
+    let grabJobs: [SLGrabTask]
+    let trialJobs: [SLTrialJob]
+}
+
+/// 石榴「取消定时」面板：0元抢购预约与试用定时一起管理，可全部取消或勾选账号取消
+struct SLCancelScheduleSheet: View {
+    @Bindable private var store = SLStore.shared
+    @Bindable private var scheduler = SLScheduler.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var selected: Set<String> = []
+    @State private var confirmAll = false
+    @State private var confirmSelected = false
+
+    private var groups: [SLWaitingGroup] {
+        var out: [SLWaitingGroup] = []
+        for acc in store.accounts {
+            let g = store.grabTasks.filter { $0.accountIDs.contains(acc.id) }
+            let t = store.trialJobs.filter { $0.accountIDs.contains(acc.id) }
+            if !g.isEmpty || !t.isEmpty {
+                out.append(SLWaitingGroup(id: acc.id.uuidString, name: store.displayName(acc), grabJobs: g, trialJobs: t))
+            }
+        }
+        // 旧版未指定账号的预约（accountIDs 为空 = 全部就绪账号）
+        let legacyGrab = store.grabTasks.filter { $0.accountIDs.isEmpty }
+        let legacyTrial = store.trialJobs.filter { $0.accountIDs.isEmpty }
+        if !legacyGrab.isEmpty || !legacyTrial.isEmpty {
+            out.append(SLWaitingGroup(id: "legacy", name: "全部就绪账号（旧版预约）", grabJobs: legacyGrab, trialJobs: legacyTrial))
+        }
+        return out
+    }
+
+    private var totalGrab: Int { store.grabTasks.count }
+    private var totalTrial: Int { store.trialJobs.count }
+
+    private var selectedNames: String {
+        groups.filter { selected.contains($0.id) }.map { $0.name }.joined(separator: "、")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if groups.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.largeTitle)
+                            .foregroundStyle(AppTheme.textHint)
+                        Text("当前没有等待中的定时任务")
+                            .font(.subheadline)
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(AppTheme.bg)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Button {
+                                    confirmAll = true
+                                } label: {
+                                    Label("全部取消", systemImage: "xmark.circle")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(AppTheme.state("error"))
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 36)
+                                        .background(AppTheme.state("error").opacity(0.12))
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    confirmSelected = true
+                                } label: {
+                                    Label("取消勾选账号（\(selected.count)）", systemImage: "checkmark.circle")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(selected.isEmpty ? AppTheme.textHint : .white)
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 36)
+                                        .background(selected.isEmpty ? AppTheme.secondaryButtonBG : AppTheme.brand)
+                                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(selected.isEmpty)
+                            }
+                            ForEach(groups) { g in
+                                groupCard(g)
+                            }
+                            Text("勾选账号后点「取消勾选账号」会把该账号从等待中的 0元抢购预约 / 试用定时中移除（某条任务没人参与时整条取消）；点「全部取消」清空所有等待中的定时。")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.textHint)
+                        }
+                        .padding()
+                    }
+                    .background(AppTheme.bg)
+                }
+            }
+            .navigationTitle("取消定时")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+            .alert("取消全部定时？", isPresented: $confirmAll) {
+                Button("取消", role: .cancel) {}
+                Button("全部取消", role: .destructive) {
+                    scheduler.cancelAllWaiting()
+                    selected.removeAll()
+                    dismiss()
+                }
+            } message: {
+                Text("将取消全部等待中的定时任务（0元抢购 \(totalGrab) 个 · 试用定时 \(totalTrial) 个）。")
+            }
+            .alert("取消所选账号的定时？", isPresented: $confirmSelected) {
+                Button("取消", role: .cancel) {}
+                Button("取消所选", role: .destructive) {
+                    cancelSelected()
+                    selected.removeAll()
+                    if groups.isEmpty { dismiss() }
+                }
+            } message: {
+                Text("将取消以下账号参与的等待中定时任务：\(selectedNames)")
+            }
+        }
+    }
+
+    private func cancelSelected() {
+        if selected.contains("legacy") {
+            for t in store.grabTasks where t.accountIDs.isEmpty { scheduler.cancelGrab(t.activityId) }
+            for j in store.trialJobs where j.accountIDs.isEmpty { scheduler.cancelTrialJob(j.activityId) }
+        }
+        let ids = Set(selected.compactMap { UUID(uuidString: $0) })
+        if !ids.isEmpty { scheduler.cancelWaitingAccounts(ids) }
+    }
+
+    private func groupCard(_ g: SLWaitingGroup) -> some View {
+        let isSelected = selected.contains(g.id)
+        let next = (g.grabJobs.map { $0.targetAt } + g.trialJobs.map { $0.targetAt }).min()
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if isSelected { selected.remove(g.id) } else { selected.insert(g.id) }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.subheadline)
+                        .foregroundStyle(isSelected ? AppTheme.brand : AppTheme.textHint)
+                    Text(g.name)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if !g.grabJobs.isEmpty {
+                        Text("0元 \(g.grabJobs.count)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.state("info"))
+                    }
+                    if !g.grabJobs.isEmpty && !g.trialJobs.isEmpty {
+                        Text("·")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.textHint)
+                    }
+                    if !g.trialJobs.isEmpty {
+                        Text("试用 \(g.trialJobs.count)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(AppTheme.state("warn"))
+                    }
+                    if let t = next {
+                        Text("· \(SLConfig.clock(t))")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(AppTheme.textSecondary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            ForEach(g.grabJobs) { job in
+                taskLine(icon: "bolt.fill", color: AppTheme.state("info"),
+                         text: "\(SLConfig.clock(job.targetAt)) 0元抢购 · \(job.displayTitle)")
+            }
+            ForEach(g.trialJobs) { job in
+                taskLine(icon: "gift.fill", color: AppTheme.state("warn"),
+                         text: "\(SLConfig.clock(job.targetAt)) 试用申请 · \(job.displayTitle)")
+            }
+        }
+        .padding(10)
+        .background(AppTheme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func taskLine(icon: String, color: Color, text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.caption2)
+                .foregroundStyle(color)
+            Text(text)
+                .font(.caption2)
+                .foregroundStyle(AppTheme.textSecondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 22)
     }
 }
