@@ -49,6 +49,7 @@
 		B1000000000000000000003B /* LicenseReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003B /* LicenseReporter.swift */; };
 		B1000000000000000000003C /* LicenseManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003C /* LicenseManager.swift */; };
 		B1000000000000000000003D /* LicenseGateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003D /* LicenseGateView.swift */; };
+		B1000000000000000000003E /* DXBackgroundRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000003E /* DXBackgroundRefresh.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -96,6 +97,7 @@
 		A1000000000000000000003B /* LicenseReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseReporter.swift; sourceTree = "<group>"; };
 		A1000000000000000000003C /* LicenseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseManager.swift; sourceTree = "<group>"; };
 		A1000000000000000000003D /* LicenseGateView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LicenseGateView.swift; sourceTree = "<group>"; };
+		A1000000000000000000003E /* DXBackgroundRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXBackgroundRefresh.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -142,6 +144,7 @@
 				A10000000000000000000008 /* DXGrabEngine.swift */,
 				A10000000000000000000009 /* DXStore.swift */,
 				A1000000000000000000000A /* DXKeepAlive.swift */,
+				A1000000000000000000003E /* DXBackgroundRefresh.swift */,
 				A1000000000000000000000B /* DXNotifications.swift */,
 				A1000000000000000000000C /* DXScheduler.swift */,
 				A10000000000000000000015 /* DXAlerts.swift */,
@@ -279,6 +282,7 @@
 				B10000000000000000000008 /* DXGrabEngine.swift in Sources */,
 				B10000000000000000000009 /* DXStore.swift in Sources */,
 				B1000000000000000000000A /* DXKeepAlive.swift in Sources */,
+				B1000000000000000000003E /* DXBackgroundRefresh.swift in Sources */,
 				B1000000000000000000000B /* DXNotifications.swift in Sources */,
 				B1000000000000000000000C /* DXScheduler.swift in Sources */,
 				B1000000000000000000000D /* AppTheme.swift in Sources */,
