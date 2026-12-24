@@ -592,6 +592,9 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
 
     var isRunning: Bool { isWanted && running }
 
+    /// 状态文案（供保活总览 / 界面展示）
+    var statusText: String { stateText }
+
     func start() {
         isWanted = true
         guard available else {
@@ -696,24 +699,16 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
         guard session == nil else { return }
         let now = Date().timeIntervalSince1970
         lastStartAttemptAt = now
-        do {
-            let config = HKWorkoutConfiguration()
-            config.activityType = .other
-            config.locationType = .unknown
-            let s = try HKWorkoutSession(healthStore: store, configuration: config)
-            s.delegate = self
-            session = s
-            stateText = "启动中"
-            running = false
-            s.startActivity(with: Date())
-            log("启动 HealthKit 体能训练会话（后台保活通道）")
-        } catch {
-            session = nil
-            running = false
-            stateText = "启动失败"
-            log("HealthKit 体能训练会话创建失败：\(error.localizedDescription)")
-            scheduleRestart()
-        }
+        let config = HKWorkoutConfiguration()
+        config.activityType = .other
+        config.locationType = .unknown
+        let s = HKWorkoutSession(configuration: config)
+        s.delegate = self
+        session = s
+        stateText = "启动中"
+        running = false
+        s.startActivity(with: Date())
+        log("启动 HealthKit 体能训练会话（后台保活通道）")
     }
 
     private func scheduleRestart() {
