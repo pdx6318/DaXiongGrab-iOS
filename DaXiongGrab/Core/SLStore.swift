@@ -10,6 +10,7 @@ private struct SLSnapshot: Codable {
     var notifiedOrderKeys: [String]?
     var nextMap: [String: [Int64]]?
     var lastOrderCheckAt: Int64?
+    var orderCheckEnabled: Bool?
 }
 
 /// 石榴模块独立状态：账号、0元预约、试用定时、日志、偏移秒数等持久化到 Documents/sl_state.json，
@@ -28,6 +29,8 @@ final class SLStore {
     /// 下一波放库存时刻缓存：activityId → [nextAt(服务器时钟域), savedAt(本机毫秒)]
     var nextMap: [Int64: [Int64]] = [:]
     var lastOrderCheckAt: Int64 = 0
+    /// 是否开启待提交订单自动巡检（默认开启，设置页可关闭）
+    var orderCheckEnabled: Bool = true
     /// 每秒刷新，驱动倒计时
     var nowServerMs: Int64 = DXClock.shared.nowServerMs()
 
@@ -62,6 +65,7 @@ final class SLStore {
         grabOffsetSec = max(0, min(60, snap.grabOffsetSec ?? SLConfig.defaultGrabOffsetSec))
         notifiedOrderKeys = snap.notifiedOrderKeys ?? []
         lastOrderCheckAt = snap.lastOrderCheckAt ?? 0
+        orderCheckEnabled = snap.orderCheckEnabled ?? true
         var map: [Int64: [Int64]] = [:]
         for (k, v) in snap.nextMap ?? [:] {
             if let id = Int64(k), v.count >= 1 { map[id] = v }
@@ -89,7 +93,8 @@ final class SLStore {
         for (k, v) in nextMap { map[String(k)] = v }
         let snap = SLSnapshot(accounts: accounts, grabTasks: grabTasks, trialJobs: trialJobs, logs: logs,
                               grabOffsetSec: grabOffsetSec, notifiedOrderKeys: notifiedOrderKeys,
-                              nextMap: map, lastOrderCheckAt: lastOrderCheckAt)
+                              nextMap: map, lastOrderCheckAt: lastOrderCheckAt,
+                              orderCheckEnabled: orderCheckEnabled)
         guard let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
@@ -97,9 +102,10 @@ final class SLStore {
     func log(_ account: String, _ text: String) {
         let line = SLLogLine(account: account, text: text, stamp: DXClock.shared.stamp())
         logs.append(line)
-        if logs.count > 600 { logs.removeFirst(logs.count - 600) }
+        // 多账号并发会产生大量日志：保留最近 5000 条，重启后仍能回看
+        if logs.count > 5000 { logs.removeFirst(logs.count - 5000) }
         let now = Date()
-        if now.timeIntervalSince(lastLogSave) >= 0.5 {
+        if now.timeIntervalSince(lastLogSave) >= 1.0 {
             lastLogSave = now
             save()
         }

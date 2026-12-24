@@ -98,7 +98,7 @@ final class DXStore {
         } else {
             logs = dxLogs
             systemLogs = movedSystem + systemLogs
-            if systemLogs.count > 600 { systemLogs.removeFirst(systemLogs.count - 600) }
+            if systemLogs.count > 3000 { systemLogs.removeFirst(systemLogs.count - 3000) }
             changed = true
         }
         // 清理手机号伪装的用户名，与安卓一致：界面绝不显示手机号
@@ -171,9 +171,10 @@ final class DXStore {
     func log(_ account: String, _ text: String) {
         let line = LogLine(account: account, text: text, stamp: DXClock.shared.stamp())
         logs.append(line)
-        if logs.count > 600 { logs.removeFirst(logs.count - 600) }
+        // 多账号并发会产生大量日志：保留最近 5000 条
+        if logs.count > 5000 { logs.removeFirst(logs.count - 5000) }
         let now = Date()
-        if now.timeIntervalSince(lastLogSave) >= 0.5 {
+        if now.timeIntervalSince(lastLogSave) >= 1.0 {
             lastLogSave = now
             save()
         }
@@ -188,9 +189,9 @@ final class DXStore {
     func logSystem(_ account: String, _ text: String) {
         let line = LogLine(account: account, text: text, stamp: DXClock.shared.stamp())
         systemLogs.append(line)
-        if systemLogs.count > 600 { systemLogs.removeFirst(systemLogs.count - 600) }
+        if systemLogs.count > 3000 { systemLogs.removeFirst(systemLogs.count - 3000) }
         let now = Date()
-        if now.timeIntervalSince(lastLogSave) >= 0.5 {
+        if now.timeIntervalSince(lastLogSave) >= 1.0 {
             lastLogSave = now
             save()
         }

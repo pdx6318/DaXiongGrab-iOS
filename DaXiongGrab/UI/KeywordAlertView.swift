@@ -20,6 +20,8 @@ struct KeywordAlertView: View {
     @State private var showRenewSheet = false
     @State private var statusExpanded = true
     @State private var licenseExpanded = false
+    @State private var orderCheckExpanded = true
+    @State private var orderChecking = false
 
     private var keywords: [String] { store.alertSettings.cleanedKeywords }
     private var token: String { store.alertSettings.pushplusToken }
@@ -61,6 +63,7 @@ struct KeywordAlertView: View {
                         keepAliveCard
                         pushplusCard
                     }
+                    orderCheckCard
                     licenseCard
                     systemLogCard
                     HStack(spacing: 6) {
@@ -755,6 +758,98 @@ struct KeywordAlertView: View {
                 }
             }
         }
+        .dxCard()
+    }
+
+    // MARK: - 订单巡检设置（可折叠）
+
+    private var orderCheckCard: some View {
+        let on = slStore.orderCheckEnabled
+        let now = store.nowServerMs
+        let nextAt = SLConfig.nextOrderCheckAt(nowMs: now)
+        return VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { orderCheckExpanded.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "bell.badge.fill")
+                        .foregroundStyle(AppTheme.brand)
+                    Text("订单巡检设置")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer()
+                    Text(on ? "已开启" : "已关闭")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(on ? AppTheme.state("success") : AppTheme.textHint)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background((on ? AppTheme.state("success") : AppTheme.textHint).opacity(0.12))
+                        .clipShape(Capsule())
+                    Image(systemName: orderCheckExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AppTheme.textHint)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if orderCheckExpanded {
+                HStack(spacing: 6) {
+                    Text("开启待提交订单巡检")
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Spacer()
+                    Toggle("", isOn: Binding(
+                        get: { slStore.orderCheckEnabled },
+                        set: { v in
+                            slStore.orderCheckEnabled = v
+                            slStore.save()
+                            SLScheduler.shared.refreshOrderCheck()
+                            store.logSystem("订单巡检", v ? "已开启待提交订单巡检（每天 08:25–21:25 每小时 25 分）" : "已关闭待提交订单巡检")
+                        }
+                    ))
+                    .labelsHidden()
+                    .tint(AppTheme.brand)
+                    .scaleEffect(0.82)
+                    .frame(width: 40)
+                    .accessibilityLabel("订单巡检开关")
+                }
+
+                Text("每天 08:25–21:25 每小时 25 分自动巡检全部账号的待提交订单，发现后带商品图通知，点通知可直达领取页。关闭后不再自动巡检。")
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if on {
+                    Text("下次巡检：\(SLConfig.clock(nextAt)) · 还有 \(SLConfig.countdown(nextAt - now))")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("info"))
+                        .monospacedDigit()
+                } else {
+                    Text("自动巡检已关闭，需要时可点下方「立即巡检」手动检查一次。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
+
+                Button {
+                    guard !orderChecking else { return }
+                    orderChecking = true
+                    Task { @MainActor in
+                        await SLScheduler.shared.checkPendingOrders(force: true)
+                        orderChecking = false
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if orderChecking { ProgressView().tint(AppTheme.brand) }
+                        Text(orderChecking ? "正在巡检…" : "立即巡检")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(DXOutlineButton())
+                .disabled(orderChecking)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .dxCard()
     }
 

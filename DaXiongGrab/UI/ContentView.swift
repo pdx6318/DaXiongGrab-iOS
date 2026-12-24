@@ -393,7 +393,15 @@ struct ContentView: View {
                     .frame(height: 220)
                     .background(AppTheme.logBG)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .onChange(of: store.logs.count) { _, _ in
+                    .defaultScrollAnchor(.bottom)
+                    .onAppear {
+                        guard let last = store.logs.last else { return }
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 80_000_000)
+                            withAnimation(.none) { proxy.scrollTo(last.id, anchor: .bottom) }
+                        }
+                    }
+                    .onChange(of: store.logs.last?.id) { _, _ in
                         if let last = store.logs.last {
                             withAnimation(.none) { proxy.scrollTo(last.id, anchor: .bottom) }
                         }

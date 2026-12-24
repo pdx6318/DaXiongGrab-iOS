@@ -783,8 +783,18 @@ final class SLScheduler {
 
     // MARK: - 待提交订单巡检
 
+    /// 订单巡检开关变化 / 授权恢复后调用：重新挂载或停止巡检循环
+    func refreshOrderCheck() {
+        orderCheckTask?.cancel()
+        orderCheckTask = nil
+        if SLStore.shared.orderCheckEnabled {
+            startOrderCheckLoop()
+        }
+    }
+
     func checkIfDue() async {
         let store = SLStore.shared
+        guard store.orderCheckEnabled else { return }
         guard store.accounts.contains(where: { $0.isReady }) else { return }
         let now = DXClock.nowServerMs()
         let hm = SLConfig.beijingHourMinute(now)
@@ -797,8 +807,11 @@ final class SLScheduler {
 
     private func startOrderCheckLoop() {
         orderCheckTask?.cancel()
+        orderCheckTask = nil
+        guard SLStore.shared.orderCheckEnabled else { return }
         orderCheckTask = Task { [weak self] in
             while !Task.isCancelled {
+                guard SLStore.shared.orderCheckEnabled else { return }
                 let target = SLConfig.nextOrderCheckAt(nowMs: DXClock.nowServerMs())
                 while !Task.isCancelled && DXClock.nowServerMs() < target {
                     let remain = target - DXClock.nowServerMs()
@@ -806,16 +819,22 @@ final class SLScheduler {
                     try? await Task.sleep(nanoseconds: UInt64(chunk) * 1_000_000)
                 }
                 if Task.isCancelled { return }
+                if !SLStore.shared.orderCheckEnabled { return }
                 await self?.checkPendingOrders()
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
     }
 
-    func checkPendingOrders() async {
+    /// force = true：设置页「立即巡检」手动触发（即使自动巡检开关关闭也执行）
+    func checkPendingOrders(force: Bool = false) async {
         let store = SLStore.shared
+        guard force || store.orderCheckEnabled else { return }
         let ready = store.accounts.filter { $0.isReady }
-        guard !ready.isEmpty else { return }
+        guard !ready.isEmpty else {
+            if force { store.log("石榴", "🔍 手动订单巡检：暂无可用账号") }
+            return
+        }
         var seenList = store.notifiedOrderKeys
         var seenSet = Set(seenList)
         var newCount = 0
