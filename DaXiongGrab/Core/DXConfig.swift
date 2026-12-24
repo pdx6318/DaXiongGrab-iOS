@@ -149,7 +149,7 @@ enum DXConfig {
 
     static func formatProductStart(_ serverMs: Int64) -> String {
         let day = DateFormatter()
-        day.dateFormat = "MM-dd HH:mm"
+        day.dateFormat = "MM-dd HH:mm:ss"
         day.locale = Locale(identifier: "en_US_POSIX")
         day.timeZone = beijingZone
         let date = Date(timeIntervalSince1970: Double(serverMs) / 1000.0)
@@ -175,6 +175,11 @@ enum DXConfig {
         return h > 0
             ? String(format: "%d:%02d:%02d", h, m, s)
             : String(format: "%02d:%02d", m, s)
+    }
+
+    /// 站点时间字符串是否精确到秒（yyyy-MM-dd HH:mm:ss）
+    static func hasSecondPrecision(_ raw: String) -> Bool {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).count >= 19
     }
 
     /// 解析站点 task_start（北京时间 yyyy-MM-dd HH:mm[:ss]）为真实 epoch 毫秒

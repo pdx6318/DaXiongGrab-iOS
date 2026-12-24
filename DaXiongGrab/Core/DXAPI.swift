@@ -222,7 +222,8 @@ enum DXAPI {
     /// status：1 = 进行中，2 = 即将开始；keywords 由服务端按标题模糊匹配（空字符串为不过滤）。
     /// 列表翻页时用响应头 Date 校准服务器时钟。
     /// session 非空时带上该账号 Cookie：站点会按账号过滤，只返回该账号能看到的商品。
-    static func fetchProducts(status: Int, keywords: String = "", pageNo: Int, pageSize: Int, session: String = "") async throws -> ProductPage {
+    static func fetchProducts(status: Int, keywords: String = "", pageNo: Int, pageSize: Int, session: String = "",
+                              preciseStart: Bool = true) async throws -> ProductPage {
         let kw = jsonEscape(keywords)
         let body = "{\"type\":2,\"is_family\":null,\"module_type\":1,\"page_no\":\(pageNo),"
             + "\"page_size\":\(pageSize),\"keywords\":\"\(kw)\",\"status\":\(status)}"
@@ -246,7 +247,75 @@ enum DXAPI {
             let candidate = sd - resp.localMidMs
             page.offsetMs = abs(candidate) <= 12 * 3600 * 1000 ? candidate : nil
         }
+        if preciseStart {
+            await enrichPreciseStart(&page.items, session: session)
+        }
         return page
+    }
+
+    /// 列表接口 /pa/index 的 task_start 只精确到分钟（如 2026-12-24 14:33），
+    /// 站点页面的「开始时间」精确到秒（如 14:33:13）。
+    /// 对缺少秒数的即将开始商品，用 /pa/detail（pa_id 支持逗号批量查询）补全精确到秒的开抢时间与库存。
+    static func enrichPreciseStart(_ products: inout [Product], session: String = "") async {
+        var pendingIdx: [Int] = []
+        var paIDs: [Int64] = []
+        var seen = Set<Int64>()
+        for (i, p) in products.enumerated() where p.sellType == 2 && p.paId > 0 && !DXConfig.hasSecondPrecision(p.startRaw) {
+            pendingIdx.append(i)
+            if seen.insert(p.paId).inserted { paIDs.append(p.paId) }
+        }
+        guard !pendingIdx.isEmpty, !paIDs.isEmpty else { return }
+        var rowsByTid: [String: [String: Any]] = [:]
+        var rowsByPa: [Int64: [[String: Any]]] = [:]
+        let chunkSize = 20
+        var cursor = 0
+        while cursor < paIDs.count {
+            let chunk = paIDs[cursor..<min(cursor + chunkSize, paIDs.count)]
+            let joined = chunk.map { String($0) }.joined(separator: ",")
+            let body = "{\"pa_id\":\"\(joined)\",\"sell_type\":2,\"type\":\"mobile\"}"
+            cursor += chunkSize
+            do {
+                let cookie = session.isEmpty ? nil : DXConfig.formatCookie(session)
+                let resp = try await DXNetwork.post(
+                    url: URL(string: DXConfig.baseURL + "/pa/detail"),
+                    body: body,
+                    headers: DXNetwork.baseHeaders(cookie: cookie).merging(["Content-Type": "application/json; charset=utf-8"]) { _, new in new },
+                    timeout: 8.0
+                )
+                let root = try parseRoot(resp.text)
+                let rows = root["data"] as? [[String: Any]] ?? []
+                for row in rows {
+                    let tid = String((row["t_id"] as? NSNumber)?.int64Value ?? 0)
+                    if tid != "0" { rowsByTid[tid] = row }
+                    if let pa = (row["pa_id"] as? NSNumber)?.int64Value, pa > 0 {
+                        rowsByPa[pa, default: []].append(row)
+                    }
+                }
+            } catch {
+                // 补全失败时保留列表里的分钟级时间兜底
+                continue
+            }
+        }
+        for i in pendingIdx {
+            let p = products[i]
+            var row = rowsByTid[p.tId]
+            if row == nil, let rows = rowsByPa[p.paId], !p.startRaw.isEmpty {
+                let minutePrefix = String(p.startRaw.prefix(16))
+                row = rows.first { r in
+                    let ts = (r["task_start"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return ts.hasPrefix(minutePrefix)
+                }
+            }
+            guard let found = row else { continue }
+            let ts = (found["task_start"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if DXConfig.hasSecondPrecision(ts), let ms = DXConfig.parseServerTime(ts) {
+                products[i].startRaw = ts
+                products[i].startAtMs = ms
+            }
+            if let remain = found["remain_count"] as? NSNumber { products[i].remainCount = remain.intValue }
+            if let tc = found["task_count"] as? NSNumber, tc.intValue >= 0 { products[i].taskCount = tc.intValue }
+            if let ir = found["is_remain"] as? NSNumber { products[i].isRemain = ir.intValue >= 1 }
+        }
     }
 
     /// 拉取全部「即将开始」商品（关键词提醒扫描用），按 100 条一页翻完，最多 8 页
@@ -293,7 +362,7 @@ enum DXAPI {
                 var pageNo = 1
                 while pageNo <= 15 {
                     do {
-                        let page = try await fetchProducts(status: status, keywords: "", pageNo: pageNo, pageSize: 100, session: session)
+                        let page = try await fetchProducts(status: status, keywords: "", pageNo: pageNo, pageSize: 100, session: session, preciseStart: false)
                         anySuccess = true
                         if page.items.contains(where: { $0.tId == tid }) { return .visible }
                         if page.items.isEmpty || page.items.count < 100 { break }
@@ -311,7 +380,7 @@ enum DXAPI {
                 var pageNo = 1
                 while pageNo <= 3 {
                     do {
-                        let page = try await fetchProducts(status: status, keywords: kw, pageNo: pageNo, pageSize: 100, session: session)
+                        let page = try await fetchProducts(status: status, keywords: kw, pageNo: pageNo, pageSize: 100, session: session, preciseStart: false)
                         anySuccess = true
                         if page.items.contains(where: { $0.tId == tid }) { return .visible }
                         if page.items.isEmpty || page.items.count < 100 || pageNo * 100 >= page.total { break }
@@ -370,6 +439,12 @@ enum DXAPI {
                 }
             }
             guard let row = match ?? data.first else { return false }
+            // 详情接口的 task_start 精确到秒，列表接口只到分钟：同步修正开抢时间，避免按整分整秒定时
+            let preciseStart = (row["task_start"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if DXConfig.hasSecondPrecision(preciseStart), let ms = DXConfig.parseServerTime(preciseStart) {
+                product.startRaw = preciseStart
+                product.startAtMs = ms
+            }
             if let remain = row["remain_count"] as? NSNumber { product.remainCount = remain.intValue }
             if let tc = row["task_count"] as? NSNumber, tc.intValue >= 0 { product.taskCount = tc.intValue }
             if let ir = row["is_remain"] as? NSNumber { product.isRemain = ir.intValue >= 1 }
