@@ -21,7 +21,7 @@ on:
 jobs:
   build:
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.task != 'admin' }}
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -78,7 +78,7 @@ jobs:
 
   build-admin:
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.task == 'admin' }}
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     steps:
       - name: Checkout AuthAdmin repo
         uses: actions/checkout@v4

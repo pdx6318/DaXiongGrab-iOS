@@ -602,6 +602,11 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
             log("HealthKit 不可用，体能训练保活未启用")
             return
         }
+        guard #available(iOS 26.0, *) else {
+            stateText = "需 iOS 26+"
+            log("当前系统低于 iOS 26，iPhone 端不支持体能训练会话保活，已使用音频 + 后台定位通道")
+            return
+        }
         guard authorized else {
             if store.authorizationStatus(for: workoutType) == .sharingDenied {
                 stateText = "未授权"
@@ -633,6 +638,10 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
     func requestAuthorization() {
         guard available else {
             stateText = "设备不支持"
+            return
+        }
+        guard #available(iOS 26.0, *) else {
+            stateText = "需 iOS 26+"
             return
         }
         if authorized {
@@ -686,6 +695,7 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
     /// 看门狗每 2 秒调用：会话意外消失时补启动
     func checkAlive() {
         guard isWanted, available else { return }
+        guard #available(iOS 26.0, *) else { return }
         if session == nil && authorized && !authInFlight && !restartScheduled {
             let now = Date().timeIntervalSince1970
             if now - lastStartAttemptAt > 5 {
@@ -697,18 +707,30 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
     private func startSession() {
         guard isWanted, available, authorized else { return }
         guard session == nil else { return }
+        guard #available(iOS 26.0, *) else {
+            stateText = "需 iOS 26+"
+            return
+        }
         let now = Date().timeIntervalSince1970
         lastStartAttemptAt = now
-        let config = HKWorkoutConfiguration()
-        config.activityType = .other
-        config.locationType = .unknown
-        let s = HKWorkoutSession(configuration: config)
-        s.delegate = self
-        session = s
-        stateText = "启动中"
-        running = false
-        s.startActivity(with: Date())
-        log("启动 HealthKit 体能训练会话（后台保活通道）")
+        do {
+            let config = HKWorkoutConfiguration()
+            config.activityType = .other
+            config.locationType = .unknown
+            let s = try HKWorkoutSession(healthStore: store, configuration: config)
+            s.delegate = self
+            session = s
+            stateText = "启动中"
+            running = false
+            s.startActivity(with: Date())
+            log("启动 HealthKit 体能训练会话（后台保活通道）")
+        } catch {
+            session = nil
+            running = false
+            stateText = "启动失败"
+            log("HealthKit 体能训练会话创建失败：\(error.localizedDescription)")
+            scheduleRestart()
+        }
     }
 
     private func scheduleRestart() {
