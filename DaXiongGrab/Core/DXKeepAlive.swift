@@ -115,7 +115,7 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
         }
         startInternal(reason: "start")
         location.start()
-        workout.start()
+        applyWorkoutPreference()
         startWatchdog()
         UIApplication.shared.isIdleTimerDisabled = true
         if !wasActive {
@@ -141,7 +141,33 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
     /// 请求后台保活所需权限：定位「始终允许」+ HealthKit「体能训练」写入（不改变保活开启状态）
     func requestPermissions() {
         location.requestAuthorization()
-        workout.requestAuthorization()
+        if workoutEnabled { workout.requestAuthorization() }
+    }
+
+    private var workoutEnabled: Bool { DXStore.shared.workoutKeepAliveEnabled }
+
+    private func applyWorkoutPreference() {
+        if workoutEnabled { workout.start() } else { workout.setUserEnabled(false) }
+    }
+
+    /// 后台保活总开关：关闭立即停止全部通道，重新开启时若有任务会按需恢复
+    func setUserEnabled(_ enabled: Bool) {
+        DXStore.shared.keepAliveUserEnabled = enabled
+        DXStore.shared.save()
+        DXScheduler.shared.syncKeepAlive()
+        keepLog(enabled ? "用户开启后台保活总开关" : "用户关闭后台保活总开关（多通道保活已停止）")
+    }
+
+    /// HealthKit 体能训练保活通道开关：关闭后立即结束会话并停止自动重试
+    func setWorkoutEnabled(_ enabled: Bool) {
+        DXStore.shared.workoutKeepAliveEnabled = enabled
+        DXStore.shared.save()
+        if enabled {
+            if isActive { workout.start() }
+        } else {
+            workout.setUserEnabled(false)
+        }
+        keepLog(enabled ? "用户开启 HealthKit 体能训练保活通道" : "用户关闭 HealthKit 体能训练保活通道")
     }
 
     /// 进入后台 / 回到前台时确认各通道仍在运行（定时任务等待期才需要）
@@ -151,7 +177,11 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
             restartIfNeeded(reason: "ensureRunning")
         }
         location.ensureRunning()
-        workout.ensureRunning()
+        if workoutEnabled {
+            workout.ensureRunning()
+        } else {
+            workout.setUserEnabled(false)
+        }
     }
 
     /// 进入后台后立即复检，并在 1.5 秒 / 6 秒后再补检两次，避免刚切后台通道被系统停掉无人重启
@@ -161,20 +191,20 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
             restartIfNeeded(reason: "进入后台确认")
         }
         location.ensureRunning()
-        workout.ensureRunning()
+        if workoutEnabled { workout.ensureRunning() } else { workout.setUserEnabled(false) }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard let self = self, self.isActive else { return }
             self.restartIfNeeded(reason: "进后台 1.5 秒复检")
             self.location.ensureRunning()
-            self.workout.ensureRunning()
+            if self.workoutEnabled { self.workout.ensureRunning() }
         }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             guard let self = self, self.isActive else { return }
             self.restartIfNeeded(reason: "进后台 6 秒复检")
             self.location.ensureRunning()
-            self.workout.ensureRunning()
+            if self.workoutEnabled { self.workout.ensureRunning() }
             self.keepLog("进后台 6 秒复检 · \(self.channelSummary)")
         }
     }
@@ -189,7 +219,7 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
                     self.restartIfNeeded(reason: "watchdog 检测到未播放")
                 }
                 self.location.checkAlive()
-                self.workout.checkAlive()
+                if self.workoutEnabled { self.workout.checkAlive() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -575,6 +605,7 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
     private let store = HKHealthStore()
     private var session: HKWorkoutSession?
     private(set) var isWanted = false
+    private(set) var userDisabled = false
     private(set) var running = false
     private(set) var stateText = "未启用"
     private var authInFlight = false
@@ -582,6 +613,11 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
     private var restartCount = 0
     private var lastStartAttemptAt: TimeInterval = 0
     private var lastStartFailLogAt: TimeInterval = 0
+
+    /// HKWorkoutSession 只允许在 App 前台启动；后台启动会被系统拒绝并报错
+    private var isForeground: Bool {
+        UIApplication.shared.applicationState == .active
+    }
 
     private var available: Bool { HKHealthStore.isHealthDataAvailable() }
     private var workoutType: HKSampleType { HKObjectType.workoutType() }
@@ -596,6 +632,7 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
     var statusText: String { stateText }
 
     func start() {
+        userDisabled = false
         isWanted = true
         guard available else {
             stateText = "设备不支持"
@@ -620,8 +657,15 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
         startSession()
     }
 
-    func stop() {
-        guard isWanted || session != nil else { return }
+    /// 用户开关：关闭时结束会话并停止一切自动重启；开启时重新开始
+    func setUserEnabled(_ enabled: Bool) {
+        if enabled {
+            userDisabled = false
+            start()
+            return
+        }
+        let changed = !userDisabled || stateText != "已关闭" || session != nil || isWanted
+        userDisabled = true
         isWanted = false
         restartScheduled = false
         running = false
@@ -630,8 +674,26 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
             s.delegate = nil
             s.end()
         }
-        stateText = "未启用"
-        log("已停止体能训练后台会话")
+        stateText = "已关闭"
+        if changed {
+            log("HealthKit 体能训练保活通道已关闭（不再自动重试）")
+        }
+    }
+
+    func stop() {
+        let had = isWanted || session != nil
+        isWanted = false
+        restartScheduled = false
+        running = false
+        if let s = session {
+            session = nil
+            s.delegate = nil
+            s.end()
+        }
+        stateText = userDisabled ? "已关闭" : "未启用"
+        if had {
+            log("已停止体能训练后台会话")
+        }
     }
 
     /// 仅请求 HealthKit 权限（不改动保活开关）
@@ -681,34 +743,64 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
     }
 
     func ensureRunning() {
-        guard isWanted else { return }
+        guard isWanted, !userDisabled else { return }
         guard available else { return }
-        if session == nil && running == false {
-            if authorized {
+        guard #available(iOS 26.0, *) else { return }
+        guard authorized else {
+            if !authInFlight { start() }
+            return
+        }
+        if session == nil && !running {
+            if isForeground {
+                // 回到前台：重置退避，立即恢复会话
+                restartScheduled = false
+                restartCount = 0
                 startSession()
-            } else if !authInFlight {
-                start()
+            } else {
+                markWaitingForeground()
             }
         }
     }
 
-    /// 看门狗每 2 秒调用：会话意外消失时补启动
+    /// 看门狗每 2 秒调用：仅在 App 前台且会话缺失时按退避间隔尝试启动；
+    /// 后台不重试（系统不允许后台启动体能训练会话，否则会无限报错重启）
     func checkAlive() {
-        guard isWanted, available else { return }
+        guard isWanted, !userDisabled, available else { return }
         guard #available(iOS 26.0, *) else { return }
-        if session == nil && authorized && !authInFlight && !restartScheduled {
-            let now = Date().timeIntervalSince1970
-            if now - lastStartAttemptAt > 5 {
-                startSession()
-            }
+        guard isForeground else {
+            if session == nil { markWaitingForeground() }
+            return
         }
+        guard session == nil, authorized, !authInFlight, !restartScheduled else { return }
+        let now = Date().timeIntervalSince1970
+        if now - lastStartAttemptAt >= retryDelay() {
+            startSession()
+        }
+    }
+
+    /// 后台时仅记录一次状态，不发起启动也不安排重启
+    private func markWaitingForeground() {
+        if stateText != "等待回前台" {
+            stateText = "等待回前台"
+            log("当前在后台，系统不允许启动体能训练会话；已暂停重试，回到前台后自动恢复")
+        }
+    }
+
+    /// 指数退避：失败次数越多间隔越长（1、2、4… 最长 60 秒）
+    private func retryDelay() -> TimeInterval {
+        min(60, pow(2, Double(min(max(restartCount - 1, 0), 6))))
     }
 
     private func startSession() {
-        guard isWanted, available, authorized else { return }
+        guard isWanted, !userDisabled, available, authorized else { return }
         guard session == nil else { return }
         guard #available(iOS 26.0, *) else {
             stateText = "需 iOS 26+"
+            return
+        }
+        guard isForeground else {
+            // 关键：后台启动会被系统拒绝（Client application cannot start a workout session while in the background）
+            markWaitingForeground()
             return
         }
         let now = Date().timeIntervalSince1970
@@ -722,11 +814,13 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
             session = s
             stateText = "启动中"
             running = false
+            restartScheduled = false
             s.startActivity(with: Date())
             log("启动 HealthKit 体能训练会话（后台保活通道）")
         } catch {
             session = nil
             running = false
+            restartCount += 1
             stateText = "启动失败"
             log("HealthKit 体能训练会话创建失败：\(error.localizedDescription)")
             scheduleRestart()
@@ -734,17 +828,21 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
     }
 
     private func scheduleRestart() {
-        guard isWanted, !restartScheduled else { return }
+        guard isWanted, !userDisabled else { return }
+        // 后台无法启动会话：不安排重启，等回到前台后由 ensureRunning / 看门狗恢复
+        guard isForeground else {
+            markWaitingForeground()
+            return
+        }
+        guard !restartScheduled else { return }
         restartScheduled = true
+        let delay = retryDelay()
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard let self = self else { return }
             self.restartScheduled = false
-            guard self.isWanted, self.session == nil else { return }
-            self.restartCount += 1
-            if self.restartCount <= 5 || self.restartCount % 20 == 0 {
-                self.log("重新启动体能训练保活会话（第 \(self.restartCount) 次）")
-            }
+            guard self.isWanted, !self.userDisabled, self.session == nil, self.isForeground else { return }
+            self.log("重新启动体能训练保活会话（第 \(self.restartCount) 次，间隔 \(Int(delay)) 秒）")
             self.startSession()
         }
     }
@@ -767,8 +865,19 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
             guard let self = self else { return }
             self.running = false
             self.session = nil
+            guard self.isWanted, !self.userDisabled else { return }
+            self.restartCount += 1
+            // 后台启动被系统拒绝（cannot start a workout session while in the background）：不重试，等回前台
+            if !self.isForeground || msg.localizedCaseInsensitiveContains("background") {
+                self.markWaitingForeground()
+                return
+            }
             self.stateText = "异常重试中"
-            self.log("体能训练会话出错：\(msg)，准备重启")
+            let now = Date().timeIntervalSince1970
+            if self.restartCount <= 3 || now - self.lastStartFailLogAt >= 60 {
+                self.lastStartFailLogAt = now
+                self.log("体能训练会话出错：\(msg)，\(Int(self.retryDelay())) 秒后重试（第 \(self.restartCount) 次）")
+            }
             self.scheduleRestart()
         }
     }
@@ -782,6 +891,7 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
         switch state {
         case .running:
             running = true
+            restartScheduled = false
             restartCount = 0
             stateText = "运行中"
             log("体能训练会话运行中，后台保活通道生效")
@@ -789,15 +899,23 @@ final class DXWorkoutKeeper: NSObject, HKWorkoutSessionDelegate {
             stateText = "准备中"
         case .paused:
             stateText = "已暂停"
-        case .stopped:
-            running = false
-            stateText = "已结束"
-        case .ended:
+        case .stopped, .ended:
             running = false
             session = nil
-            stateText = "已结束，准备重启"
-            log("体能训练会话已结束，准备重新启动")
-            scheduleRestart()
+            if userDisabled {
+                stateText = "已关闭"
+            } else if !isWanted {
+                stateText = "未启用"
+            } else if isForeground {
+                if !restartScheduled {
+                    stateText = "已结束，准备恢复"
+                    log("体能训练会话已结束，准备重新启动")
+                    scheduleRestart()
+                }
+            } else {
+                // 后台被系统结束：不重启，等回到前台恢复
+                markWaitingForeground()
+            }
         case .notStarted:
             break
         @unknown default:

@@ -8,6 +8,10 @@ private struct DXSnapshot: Codable {
     /// 系统 / 设置日志（关键词提醒、PushPlus、前后台保活等），只在「设置」标签展示
     var systemLogs: [LogLine]? = nil
     var keepAliveEnabled: Bool = true
+    /// 后台保活总开关（用户手动开关，默认开启）
+    var keepAliveUserEnabled: Bool? = nil
+    /// HealthKit 体能训练会话保活通道开关（默认开启）
+    var workoutKeepAliveEnabled: Bool? = nil
     var alertSettings: DXAlertSettings?
     /// 账号近30天抢购上限（key = 账号 UUID 字符串），旧版数据缺失时为空
     var grabLimits: [String: DXGrabLimit]?
@@ -25,6 +29,10 @@ final class DXStore {
     /// 系统 / 设置日志，与模块运行日志分开
     var systemLogs: [LogLine] = []
     var keepAliveEnabled: Bool = true
+    /// 后台保活总开关（用户手动开关，默认开启）
+    var keepAliveUserEnabled: Bool = true
+    /// HealthKit 体能训练会话保活通道开关（默认开启）
+    var workoutKeepAliveEnabled: Bool = true
     /// 关键词提醒配置
     var alertSettings: DXAlertSettings = DXAlertSettings()
     /// 近30天抢购上限：账号 UUID 字符串 → 限制信息
@@ -62,6 +70,8 @@ final class DXStore {
         var seenJobIDs = Set<String>()
         jobs = jobs.filter { seenJobIDs.insert($0.id).inserted }
         keepAliveEnabled = snap.keepAliveEnabled
+        keepAliveUserEnabled = snap.keepAliveUserEnabled ?? true
+        workoutKeepAliveEnabled = snap.workoutKeepAliveEnabled ?? true
         alertSettings = snap.alertSettings ?? DXAlertSettings()
         systemLogs = snap.systemLogs ?? []
         let now = DXClock.shared.nowServerMs()
@@ -108,7 +118,10 @@ final class DXStore {
 
     func save() {
         let snap = DXSnapshot(accounts: accounts, jobs: jobs, logs: logs, systemLogs: systemLogs,
-                              keepAliveEnabled: keepAliveEnabled, alertSettings: alertSettings,
+                              keepAliveEnabled: keepAliveEnabled,
+                              keepAliveUserEnabled: keepAliveUserEnabled,
+                              workoutKeepAliveEnabled: workoutKeepAliveEnabled,
+                              alertSettings: alertSettings,
                               grabLimits: grabLimits)
         guard let data = try? JSONEncoder().encode(snap) else { return }
         try? data.write(to: fileURL, options: .atomic)

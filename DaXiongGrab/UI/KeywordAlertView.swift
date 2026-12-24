@@ -813,9 +813,18 @@ struct KeywordAlertView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.textPrimary)
                     Spacer(minLength: 2)
-                    Text(ka.isActive ? "运行中" : "待命")
+                    Text(!store.keepAliveUserEnabled ? "已关闭" : (ka.isActive ? "运行中" : "待命"))
                         .font(.caption2.weight(.medium))
-                        .foregroundStyle(ka.isActive ? AppTheme.state("success") : AppTheme.textHint)
+                        .foregroundStyle(!store.keepAliveUserEnabled ? AppTheme.textHint : (ka.isActive ? AppTheme.state("success") : AppTheme.textHint))
+                    Toggle("", isOn: Binding(
+                        get: { store.keepAliveUserEnabled },
+                        set: { DXKeepAlive.shared.setUserEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .tint(AppTheme.brand)
+                    .scaleEffect(0.8)
+                    .frame(width: 40)
+                    .accessibilityLabel("后台保活总开关")
                 }
                 keepAliveRow(icon: "speaker.wave.2.fill",
                              title: "低音量音频",
@@ -827,9 +836,13 @@ struct KeywordAlertView: View {
                              ok: ka.location.isRunning)
                 keepAliveRow(icon: "figure.run",
                              title: "HealthKit 体能训练会话",
-                             state: ka.workout.stateText,
-                             ok: ka.workout.isRunning)
-                Text("不使用 VPN：由音频 + 后台定位（需「始终允许」）+ HealthKit 体能训练会话（需允许「体能训练」写入）三条通道共同维持进程，有定时任务或关键词提醒时自动启动保活。首次请点下方按钮授权定位与健康权限；HealthKit 相关权限需在证书权限配置中保持勾选。上划彻底关闭 App 后普通 App 仍会被系统终止，此时靠提醒点击补抢。")
+                             state: store.workoutKeepAliveEnabled ? ka.workout.stateText : "已关闭",
+                             ok: store.workoutKeepAliveEnabled && ka.workout.isRunning,
+                             toggle: Binding(
+                                get: { store.workoutKeepAliveEnabled },
+                                set: { DXKeepAlive.shared.setWorkoutEnabled($0) }
+                             ))
+                Text("不使用 VPN：由音频 + 后台定位（需「始终允许」）+ HealthKit 体能训练会话（需允许「体能训练」写入）三条通道共同维持进程，有定时任务或关键词提醒时自动启动保活。右上角为后台保活总开关；HealthKit 行右侧开关可单独关闭体能训练通道（关闭后不再尝试启动会话）。体能训练会话只能在 App 前台启动，锁屏/后台会继续运行；若被系统在后台结束，会等回到前台后自动恢复，不再后台反复重试。首次请点下方按钮授权定位与健康权限；HealthKit 相关权限需在证书权限配置中保持勾选。上划彻底关闭 App 后普通 App 仍会被系统终止，此时靠提醒点击补抢。")
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textHint)
                     .fixedSize(horizontal: false, vertical: true)
@@ -849,20 +862,41 @@ struct KeywordAlertView: View {
         }
     }
 
-    private func keepAliveRow(icon: String, title: String, state: String, ok: Bool) -> some View {
+    private func keepAliveRow(icon: String, title: String, state: String, ok: Bool, toggle: Binding<Bool>? = nil) -> some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.caption)
                 .foregroundStyle(ok ? AppTheme.state("success") : AppTheme.textHint)
                 .frame(width: 16)
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(AppTheme.textPrimary)
-            Spacer(minLength: 4)
-            Text(state)
-                .font(.caption2)
-                .foregroundStyle(ok ? AppTheme.state("success") : AppTheme.textSecondary)
-                .lineLimit(1)
+            if let toggle {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Text(state)
+                        .font(.caption2)
+                        .foregroundStyle(ok ? AppTheme.state("success") : AppTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Toggle("", isOn: toggle)
+                    .labelsHidden()
+                    .tint(AppTheme.brand)
+                    .scaleEffect(0.76)
+                    .frame(width: 38)
+                    .accessibilityLabel("HealthKit 体能训练保活开关")
+            } else {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textPrimary)
+                Spacer(minLength: 4)
+                Text(state)
+                    .font(.caption2)
+                    .foregroundStyle(ok ? AppTheme.state("success") : AppTheme.textSecondary)
+                    .lineLimit(1)
+            }
         }
     }
 

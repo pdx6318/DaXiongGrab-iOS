@@ -704,7 +704,8 @@ final class DXScheduler {
             || !SLStore.shared.trialJobs.isEmpty
             || !SLScheduler.shared.runningActivityIDs.isEmpty
             || !SLScheduler.shared.applyingProductIDs.isEmpty
-        let needed = !DXStore.shared.jobs.isEmpty || !runningAccountIDs.isEmpty || alertNeeded || slNeeded
+        let needed = (!DXStore.shared.jobs.isEmpty || !runningAccountIDs.isEmpty || alertNeeded || slNeeded)
+            && DXStore.shared.keepAliveUserEnabled
         if needed {
             if !keepAliveActive { DXKeepAlive.shared.start(); keepAliveActive = true }
             else { DXKeepAlive.shared.ensureRunning() }
