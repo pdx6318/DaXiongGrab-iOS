@@ -9,16 +9,21 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UNUserNotificationCenter.current().delegate = notificationDelegate
+        // 注册后台刷新兜底（需在启动完成前注册）
+        MainActor.assumeIsolated {
+            DXBackgroundRefresh.shared.register()
+        }
         return true
     }
 
     func applicationDidEnterBackground(_ application: UIApplication) {
-        // 多争取一段后台执行时间；静音音频保活开启时由音频会话持续保持进程存活
+        // 多争取一段后台执行时间；低振幅白噪音保活开启时由音频会话持续保持进程存活
         Task { @MainActor in
             DXScheduler.shared.ensureKeepAliveRunning()
-            if DXScheduler.shared.keepAliveActive {
-                DXStore.shared.logSystem("系统", "进入后台 · 保活音频\(DXKeepAlive.shared.isPlaying ? "播放中" : "未播放")")
-            }
+            DXKeepAlive.shared.reassertAfterBackground()
+            DXStore.shared.logSystem("保活", "进入后台 · 保活音频\(DXKeepAlive.shared.statusText)（活动任务 \(DXStore.shared.jobs.count) 个）")
+            DXStore.shared.save()
+            DXBackgroundRefresh.shared.scheduleIfNeeded(force: true)
         }
         guard backgroundTask == .invalid else { return }
         backgroundTask = application.beginBackgroundTask(withName: "dx_keepalive") { [weak self] in
@@ -32,9 +37,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         Task { @MainActor in
             DXStore.shared.pruneExpiredGrabLimits()
             DXScheduler.shared.ensureKeepAliveRunning()
-            if DXScheduler.shared.keepAliveActive {
-                DXStore.shared.logSystem("系统", "回到前台 · 保活音频\(DXKeepAlive.shared.isPlaying ? "播放中" : "已停止")")
-            }
+            DXStore.shared.logSystem("保活", "回到前台 · 保活音频\(DXKeepAlive.shared.statusText)")
+            DXStore.shared.save()
             await DXKeywordAlerts.shared.checkIfDue()
             await SLScheduler.shared.checkIfDue()
             DXKeywordAlerts.shared.restart()
@@ -48,6 +52,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                      performFetchWithCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         Task { @MainActor in
             DXScheduler.shared.bootstrap()
+            DXScheduler.shared.ensureKeepAliveRunning()
+            DXKeepAlive.shared.reassertAfterBackground()
             DXStore.shared.pruneExpiredGrabLimits()
             await DXKeywordAlerts.shared.checkIfDue()
             await SLScheduler.shared.checkIfDue()

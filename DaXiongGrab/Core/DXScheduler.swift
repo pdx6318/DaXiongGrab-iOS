@@ -517,9 +517,11 @@ final class DXScheduler {
         let needed = !DXStore.shared.jobs.isEmpty || !runningAccountIDs.isEmpty || alertNeeded || slNeeded
         if needed {
             if !keepAliveActive { DXKeepAlive.shared.start(); keepAliveActive = true }
+            else { DXKeepAlive.shared.ensureRunning() }
         } else {
             if keepAliveActive { DXKeepAlive.shared.stop(); keepAliveActive = false }
         }
+        DXBackgroundRefresh.shared.scheduleIfNeeded()
     }
 
     /// 进后台 / 回前台时补一次保活确认，并把状态写进日志便于排查
