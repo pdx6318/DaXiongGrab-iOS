@@ -41,9 +41,15 @@ final class DXNotifications {
     func scheduleBackup(for job: ScheduledJob, accountName: String) {
         let content = UNMutableNotificationContent()
         content.title = "\(accountName) · 大熊抢购即将开始"
-        content.body = "\(job.productTitle.isEmpty ? "商品 " + job.productID : job.productTitle) 即将开抢，正在准备自动抢购"
+        content.body = "\(job.productTitle.isEmpty ? "商品 " + job.productID : job.productTitle) 即将开抢。若未自动执行，点此通知打开 App 立即补抢"
         content.sound = .default
-        content.userInfo = ["accountID": job.accountID.uuidString, "kind": "backup"]
+        content.interruptionLevel = .timeSensitive
+        content.userInfo = [
+            "accountID": job.accountID.uuidString,
+            "startAt": job.startServerAt,
+            "kind": "backup",
+            "navigate": "catchup"
+        ]
 
         let fireDate = DXClock.shared.localDate(fromServerMs: job.targetServerAt)
         let interval = fireDate.timeIntervalSinceNow
@@ -54,14 +60,27 @@ final class DXNotifications {
             tmpIcon = tmp
         }
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
-        let req = UNNotificationRequest(identifier: backupID(job.accountID), content: content, trigger: trigger)
+        let req = UNNotificationRequest(identifier: backupID(job), content: content, trigger: trigger)
         center.add(req) { _ in
             if let tmpIcon = tmpIcon { try? FileManager.default.removeItem(at: tmpIcon) }
         }
     }
 
+    func cancelBackup(_ job: ScheduledJob) {
+        center.removePendingNotificationRequests(withIdentifiers: [backupID(job)])
+    }
+
+    /// 取消某账号全部定时提醒（可能同时有 2 条）
     func cancelBackup(accountID: UUID) {
-        center.removePendingNotificationRequests(withIdentifiers: [backupID(accountID)])
+        let key = accountID.uuidString
+        center.getPendingNotificationRequests { [weak self] requests in
+            let ids = requests.filter {
+                ($0.content.userInfo["kind"] as? String) == "backup"
+                    && ($0.content.userInfo["accountID"] as? String) == key
+            }.map { $0.identifier }
+            guard !ids.isEmpty else { return }
+            self?.center.removePendingNotificationRequests(withIdentifiers: ids)
+        }
     }
 
     func cancelAllBackups() {
@@ -251,7 +270,7 @@ final class DXNotifications {
         }.resume()
     }
 
-    private func backupID(_ accountID: UUID) -> String { "backup-\(accountID.uuidString)" }
+    private func backupID(_ job: ScheduledJob) -> String { "backup-\(job.id)" }
 }
 
 final class DXNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
@@ -269,6 +288,14 @@ final class DXNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         let module = (info["module"] as? String) ?? (kind.hasPrefix("sl_") ? "sl" : "dx")
         if kind == "keyword" {
             NotificationCenter.default.post(name: .dxOpenAlerts, object: nil)
+        } else if kind == "backup" {
+            // 定时提醒通知：App 被上划关闭时进程已终止，点通知拉起 App 后立即补抢（开抢后 30 秒内有效）
+            if let id = (info["accountID"] as? String).flatMap({ UUID(uuidString: $0) }) {
+                let startAt = (info["startAt"] as? NSNumber)?.int64Value ?? 0
+                Task { @MainActor in
+                    DXScheduler.shared.catchUpFromNotification(accountID: id, startAt: startAt)
+                }
+            }
         } else if module == "sl" {
             let accID = (info["accountID"] as? String).flatMap { UUID(uuidString: $0) }
             let orderId = (info["orderId"] as? String) ?? ""

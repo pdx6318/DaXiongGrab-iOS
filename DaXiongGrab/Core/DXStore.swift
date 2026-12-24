@@ -58,6 +58,9 @@ final class DXStore {
               let snap = try? JSONDecoder().decode(DXSnapshot.self, from: data) else { return }
         accounts = snap.accounts
         jobs = snap.jobs
+        // 清理旧数据里可能重复的同 id 定时
+        var seenJobIDs = Set<String>()
+        jobs = jobs.filter { seenJobIDs.insert($0.id).inserted }
         keepAliveEnabled = snap.keepAliveEnabled
         alertSettings = snap.alertSettings ?? DXAlertSettings()
         systemLogs = snap.systemLogs ?? []
@@ -216,19 +219,47 @@ final class DXStore {
         save()
     }
 
-    func job(for accountID: UUID) -> ScheduledJob? {
-        jobs.first { $0.accountID == accountID }
+    /// 某账号全部定时任务（按触发时间升序，最多 2 个）
+    func jobs(for accountID: UUID) -> [ScheduledJob] {
+        jobs.filter { $0.accountID == accountID }
+            .sorted { $0.targetServerAt < $1.targetServerAt }
     }
 
+    /// 某账号最近的一个定时任务
+    func job(for accountID: UUID) -> ScheduledJob? {
+        jobs(for: accountID).first
+    }
+
+    func job(id: String) -> ScheduledJob? {
+        jobs.first { $0.id == id }
+    }
+
+    /// 写入/替换一条定时（同账号 + 同触发时间视为同一条，不覆盖该账号的其他定时）
     func setJob(_ job: ScheduledJob) {
-        jobs.removeAll { $0.accountID == job.accountID }
+        jobs.removeAll { $0.id == job.id }
         jobs.append(job)
+        jobs.sort { $0.targetServerAt < $1.targetServerAt }
         save()
     }
 
-    func removeJob(_ accountID: UUID) {
+    func removeJob(_ job: ScheduledJob) {
+        jobs.removeAll { $0.id == job.id }
+        save()
+    }
+
+    func removeJobs(for accountID: UUID) {
         jobs.removeAll { $0.accountID == accountID }
         save()
+    }
+
+    func removeAllJobs() {
+        jobs.removeAll()
+        save()
+    }
+
+    /// 兼容旧调用：移除某账号全部定时
+    func removeJob(_ accountID: UUID) {
+        removeJobs(for: accountID)
     }
 
     /// 供 SwiftUI 行视图直接绑定账号字段，避免本地草稿与自动重登结果互相覆盖

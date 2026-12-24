@@ -45,11 +45,12 @@ struct AccountCardView: View {
     }
 
     private var scheduler: DXScheduler { DXScheduler.shared }
-    private var isActive: Bool {
-        accountsActive || account.state == .scheduled || account.state == .waiting
+    private var pendingJobs: [ScheduledJob] { store.jobs(for: account.id) }
+    private var isRunning: Bool {
+        scheduler.runningAccountIDs.contains(account.id) || account.state == .running
     }
-    private var accountsActive: Bool {
-        scheduler.runningAccountIDs.contains(account.id) || scheduler.waitingAccountIDs.contains(account.id)
+    private var isActive: Bool {
+        isRunning || !pendingJobs.isEmpty || account.state == .scheduled || account.state == .waiting
     }
     private var activeLimit: DXGrabLimit? {
         store.grabLimit(accountID: account.id)
@@ -58,15 +59,14 @@ struct AccountCardView: View {
     private var isLimited: Bool { activeLimit != nil }
     private var effectiveState: AccountState {
         if activeLimit != nil { return .limited }
+        if isRunning { return .running }
+        if !pendingJobs.isEmpty { return .scheduled }
         if account.state == .limited { return .idle }
-        if account.state == .idle,
-           let job = store.job(for: account.id), job.targetServerAt > store.nowServerMs {
-            return .scheduled
-        }
+        if account.state == .scheduled || account.state == .waiting { return .scheduled }
         return account.state
     }
     private var targetAt: Int64 {
-        store.job(for: account.id)?.targetServerAt ?? account.targetServerAt
+        pendingJobs.first?.targetServerAt ?? account.targetServerAt
     }
 
     var body: some View {
@@ -104,8 +104,10 @@ struct AccountCardView: View {
                     Text(account.hasSession ? "已登录" : "未登录")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(account.hasSession ? AppTheme.state("success") : AppTheme.state("warn"))
-                    Text(effectiveState.text + (effectiveState == .scheduled || effectiveState == .waiting
-                                                ? " \(DXConfig.formatClock(targetAt))" : ""))
+                    Text(effectiveState == .scheduled && pendingJobs.count > 1
+                         ? "定时中 ×\(pendingJobs.count)"
+                         : effectiveState.text + (effectiveState == .scheduled || effectiveState == .waiting
+                                                    ? " \(DXConfig.formatClock(targetAt))" : ""))
                         .font(.caption2)
                         .foregroundStyle(AppTheme.state(effectiveState.colorName))
                         .lineLimit(1)
@@ -174,11 +176,11 @@ struct AccountCardView: View {
                     .textFieldStyle(.plain)
                     .dxInput(monospaced: true)
                     .frame(width: 112)
-                    .disabled(isActive || isLimited)
+                    .disabled(isRunning || isLimited)
                 Button("编辑") { onEdit() }
                     .buttonStyle(DXOutlineButton(compact: true))
-                    .disabled(isActive)
-                if isActive {
+                    .disabled(isRunning)
+                if isRunning {
                     Button("停止") { onStop() }
                         .buttonStyle(DXSecondaryButton(compact: true))
                 } else {
@@ -187,21 +189,53 @@ struct AccountCardView: View {
                         .disabled(isLimited)
                         .opacity(isLimited ? 0.42 : 1)
                 }
-                Button(accountsActive ? "定时中…" : "定时运行") {
-                    if accountsActive { onStop() } else { onSchedule() }
-                }
-                .buttonStyle(DXOutlineButton(compact: true))
-                .disabled(isLimited && !accountsActive)
-                .opacity((isLimited && !accountsActive) ? 0.42 : 1)
+                let full = pendingJobs.count >= 2
+                Button("定时运行") { onSchedule() }
+                    .buttonStyle(DXOutlineButton(compact: true))
+                    .disabled(isLimited || isRunning || full)
+                    .opacity((isLimited || isRunning || full) ? 0.42 : 1)
                 Spacer(minLength: 0)
             }
 
-            if effectiveState == .scheduled || effectiveState == .waiting {
-                let left = targetAt - store.nowServerMs
-                Text(left > 0 ? "还有 \(DXConfig.countdown(left)) · \(account.displayProduct)" : "即将开始…")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.state("info"))
-            } else if isActive {
+            if !pendingJobs.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(pendingJobs) { job in
+                        let left = job.targetServerAt - store.nowServerMs
+                        HStack(alignment: .center, spacing: 6) {
+                            Image(systemName: "clock")
+                                .font(.caption2)
+                                .foregroundStyle(AppTheme.state("info"))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("\(DXConfig.formatClock(job.startServerAt)) 开抢 · \(job.productTitle.isEmpty ? "商品 \(job.productID)" : job.productTitle)")
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.textPrimary)
+                                    .lineLimit(1)
+                                Text(left > 0
+                                     ? "还有 \(DXConfig.countdown(left)) · \(DXConfig.formatClock(job.targetServerAt)) 启动"
+                                     : "即将开始…")
+                                    .font(.caption2)
+                                    .foregroundStyle(AppTheme.state("info"))
+                            }
+                            Spacer(minLength: 2)
+                            Button("取消") {
+                                scheduler.cancelJob(job)
+                            }
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(AppTheme.textHint)
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .background(AppTheme.logBG)
+                        .clipShape(RoundedRectangle(cornerRadius: 7))
+                    }
+                    if pendingJobs.count >= 2 {
+                        Text("该账号定时队列已满（最多 2 个），需先取消一个才能再加")
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.textHint)
+                    }
+                }
+            } else if isRunning {
                 Text("执行中…")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)

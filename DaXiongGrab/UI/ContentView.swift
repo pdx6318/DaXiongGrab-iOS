@@ -44,11 +44,16 @@ struct ContentView: View {
 
                     Button {
                         showDisclaimer = true
-                    } label: {
+                } label: {
+                    HStack(spacing: 12) {
+                        Text("v\(DXAppInfo.version) (\(DXAppInfo.build))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(AppTheme.textHint)
                         Text("免责声明 ›")
                             .font(.caption)
                             .foregroundStyle(AppTheme.textHint)
                     }
+                }
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.bottom, 8)
                 }
@@ -144,8 +149,8 @@ struct ContentView: View {
 
     private var statusCard: some View {
         let running = scheduler.runningAccountIDs.count
-        let waiting = scheduler.waitingAccountIDs.count
-        let next = store.jobs.map { $0.targetServerAt }.min()
+        let waiting = scheduler.waitingJobCount
+        let next = store.jobs.map { $0.targetServerAt }.filter { $0 > store.nowServerMs }.min()
         let title: String = {
             if running > 0 && waiting > 0 { return "抢购中 \(running) 个 · 定时等待 \(waiting) 个" }
             if running > 0 { return "抢购任务进行中（\(running) 个账号）" }

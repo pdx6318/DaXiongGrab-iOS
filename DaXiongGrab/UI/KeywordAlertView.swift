@@ -60,6 +60,13 @@ struct KeywordAlertView: View {
                     }
                     licenseCard
                     systemLogCard
+                    HStack(spacing: 6) {
+                        Text("抢购助手 \(DXAppInfo.text)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(AppTheme.textHint)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.top, 2)
                 }
                 .padding()
             }
@@ -209,6 +216,10 @@ struct KeywordAlertView: View {
                 Text("总开关：关闭后关键词、自动定时、检测状态与 PushPlus 相关栏目都会隐藏。开启后在设定的检测时段内按间隔扫描大熊抢购的「即将开始」商品，以及石榴抢购的试用即将开始 / 0 元抢购有库存或即将开抢的商品，标题包含任一关键词就发本机通知；填了 PushPlus token 还会同步推送到微信。两个模块共用这里的关键词与推送配置。开启「命中后自动定时抢购」后，还会为勾选的账号自动定时。开启后后台会保持运行以按时检测。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("后台说明：锁屏 / 切到后台时由低音量保活音频维持进程运行。若从多任务界面上划彻底关闭 App，iOS 会终止普通 App 的进程，后台无法继续执行；此时开抢前 3 秒的定时提醒仍会弹出，点提醒会打开 App 并立即补抢（开抢后 30 秒内有效）。Quantumult X 能在上划后继续运行，是因为它常驻系统 VPN 扩展进程（Network Extension），普通 App 没有该权限。")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Toggle(isOn: enabledBinding) {

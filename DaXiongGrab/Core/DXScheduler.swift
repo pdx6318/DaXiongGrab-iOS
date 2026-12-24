@@ -20,10 +20,17 @@ final class DXScheduler {
     static let shared = DXScheduler()
 
     var runningAccountIDs: Set<UUID> = []
-    var waitingAccountIDs: Set<UUID> = []
+    /// 等待中的定时任务 id（一个账号最多 2 条）
+    var waitingJobIDs: Set<String> = []
+    /// 有任意待执行定时的账号（供界面统计）
+    var waitingAccountIDs: Set<UUID> {
+        Set(waitingJobIDs.compactMap { DXStore.shared.job(id: $0)?.accountID })
+    }
+    var waitingJobCount: Int { waitingJobIDs.count }
     var keepAliveActive: Bool = false
 
-    private var waitTasks: [UUID: Task<Void, Never>] = [:]
+    /// key = ScheduledJob.id（账号 + 触发时间）
+    private var waitTasks: [String: Task<Void, Never>] = [:]
     private var engineTasks: [UUID: Task<Void, Never>] = [:]
     private var bootstrapped = false
 
@@ -40,12 +47,10 @@ final class DXScheduler {
 
     /// 授权失效（到期 / 停用 / 作废）时由授权闸门调用：停止全部定时等待与抢购引擎，清空定时任务
     func cancelAllForLicenseLock() {
-        let nowWaiting = Array(waitTasks.keys)
-        for id in nowWaiting {
-            waitTasks[id]?.cancel()
-            waitTasks.removeValue(forKey: id)
-            DXNotifications.shared.cancelBackup(accountID: id)
-        }
+        for (_, task) in waitTasks { task.cancel() }
+        waitTasks.removeAll()
+        waitingJobIDs.removeAll()
+        DXNotifications.shared.cancelAllBackups()
         let engines = Array(engineTasks.keys)
         for id in engines {
             engineTasks[id]?.cancel()
@@ -56,26 +61,25 @@ final class DXScheduler {
             DXGrabEngine.cancel(accountID: id)
         }
         var touched = false
-        for job in DXStore.shared.jobs {
-            DXStore.shared.removeJob(job.accountID)
-            if var acc = DXStore.shared.account(job.accountID),
+        DXStore.shared.removeAllJobs()
+        for id in Set(engines + Array(runningAccountIDs)) {
+            if var acc = DXStore.shared.account(id),
                acc.state == .scheduled || acc.state == .waiting || acc.state == .running {
-                acc.state = .stopped
-                acc.targetServerAt = 0
-                DXStore.shared.updateAccount(acc)
-            }
-            touched = true
-        }
-        for id in Array(runningAccountIDs) {
-            if var acc = DXStore.shared.account(id), acc.state == .running {
                 acc.state = .stopped
                 acc.targetServerAt = 0
                 DXStore.shared.updateAccount(acc)
                 touched = true
             }
         }
+        for acc in DXStore.shared.accounts where acc.state == .scheduled || acc.state == .waiting || acc.state == .running {
+            if var a = DXStore.shared.account(acc.id) {
+                a.state = .stopped
+                a.targetServerAt = 0
+                DXStore.shared.updateAccount(a)
+                touched = true
+            }
+        }
         runningAccountIDs.removeAll()
-        waitingAccountIDs.removeAll()
         // 允许重新激活后再次 bootstrap 恢复保活等
         bootstrapped = false
         if touched {
@@ -89,36 +93,129 @@ final class DXScheduler {
 
     private func restoreJobs() {
         let now = DXClock.shared.nowServerMs()
-        for job in DXStore.shared.jobs {
+        let allJobs = DXStore.shared.jobs.sorted { $0.targetServerAt < $1.targetServerAt }
+        for job in allJobs {
             guard var account = DXStore.shared.account(job.accountID) else {
-                DXStore.shared.removeJob(job.accountID)
+                DXStore.shared.removeJob(job)
                 continue
             }
             if let limit = DXStore.shared.grabLimit(accountID: job.accountID) {
-                DXStore.shared.removeJob(job.accountID)
-                account.state = .limited
-                account.targetServerAt = 0
-                account.statusNote = limit.message
-                DXStore.shared.updateAccount(account)
+                DXStore.shared.removeJob(job)
+                if DXStore.shared.jobs(for: job.accountID).isEmpty {
+                    account.state = .limited
+                    account.targetServerAt = 0
+                    account.statusNote = limit.message
+                    DXStore.shared.updateAccount(account)
+                }
                 DXStore.shared.log(DXStore.shared.displayName(account),
                                    "⛔ 账号近30天抢购已达上限，已取消其定时任务（\(limit.untilDateText) 前不参与抢购）")
                 continue
             }
+            let startAt = job.startServerAt
             if job.targetServerAt < now - DXConfig.lateGraceMs {
-                DXStore.shared.removeJob(job.accountID)
-                account.state = .stopped
-                account.targetServerAt = 0
+                // 已过触发点：若仍在开抢后补抢窗口内（例如被上划关闭后点提醒通知 / 重新打开 App），立即补抢
+                if now <= startAt + DXConfig.catchUpWindowMs {
+                    if tryCatchUp(job, reason: "应用重新打开") { continue }
+                }
+                DXStore.shared.removeJob(job)
+                let remaining = DXStore.shared.jobs(for: job.accountID)
+                if let next = remaining.first {
+                    account.state = .scheduled
+                    account.targetServerAt = next.targetServerAt
+                } else {
+                    account.state = .stopped
+                    account.targetServerAt = 0
+                    account.statusNote = "未执行：应用未运行或已被上划关闭"
+                }
                 DXStore.shared.updateAccount(account)
                 DXStore.shared.log(DXStore.shared.displayName(account),
                                    "定时 \(DXConfig.formatClock(job.targetServerAt)) 未能启动（应用未运行或超过 1 秒宽限），已复位")
                 continue
             }
-            account.state = .scheduled
-            account.targetServerAt = job.targetServerAt
-            DXStore.shared.updateAccount(account)
-            waitingAccountIDs.insert(job.accountID)
+            if !runningAccountIDs.contains(job.accountID) {
+                account.state = .scheduled
+                account.targetServerAt = DXStore.shared.jobs(for: job.accountID).first?.targetServerAt ?? job.targetServerAt
+                DXStore.shared.updateAccount(account)
+            }
+            waitingJobIDs.insert(job.id)
             startWaitTask(job)
         }
+    }
+
+    // MARK: - 补抢（被上划关闭后点击提醒通知 / 重新打开 App）
+
+    /// 点击定时提醒通知：找到对应定时任务并立即补抢（开抢后 30 秒内有效）
+    func catchUpFromNotification(accountID: UUID, startAt: Int64) {
+        guard LicenseManager.shared.status.isActive else { return }
+        let name = DXStore.shared.account(accountID).map { DXStore.shared.displayName($0) } ?? "账号"
+        if runningAccountIDs.contains(accountID) {
+            DXStore.shared.logSystem("保活", "点击定时提醒通知：账号 \(name) 已在抢购中")
+            return
+        }
+        guard let job = DXStore.shared.jobs(for: accountID).first(where: { $0.startServerAt == startAt }) else {
+            DXStore.shared.logSystem("保活", "点击定时提醒通知：没有匹配的待执行定时任务（可能已执行或已取消）")
+            return
+        }
+        DXStore.shared.logSystem("保活", "点击定时提醒通知：尝试为 \(name) 立即补抢「\(job.productTitle.isEmpty ? job.productID : job.productTitle)」")
+        if !tryCatchUp(job, reason: "点击定时提醒通知") {
+            DXStore.shared.log(name, "点击通知时已超过补抢时限（开抢后 \(DXConfig.catchUpWindowMs / 1000) 秒），本次未补抢")
+            DXNotifications.shared.cancelBackup(job)
+        }
+    }
+
+    /// 立即按已保存的定时任务发起抢购；返回是否成功进入抢购 / 已处理
+    @discardableResult
+    private func tryCatchUp(_ job: ScheduledJob, reason: String) -> Bool {
+        let now = DXClock.shared.nowServerMs()
+        let startAt = job.startServerAt
+        guard now <= startAt + DXConfig.catchUpWindowMs else { return false }
+        guard var account = DXStore.shared.account(job.accountID) else {
+            DXStore.shared.removeJob(job)
+            return true
+        }
+        let name = DXStore.shared.displayName(account)
+        if let limit = DXStore.shared.grabLimit(accountID: job.accountID) {
+            DXStore.shared.removeJob(job)
+            cancelWaitTask(job)
+            DXStore.shared.log(name, "⛔ 无法补抢：\(limitBlockNote(limit))")
+            return true
+        }
+        guard account.hasSession, let session = DXConfig.extractSessionValue(account.session) else {
+            DXStore.shared.removeJob(job)
+            cancelWaitTask(job)
+            DXStore.shared.log(name, "无法补抢：尚未登录或 Cookie 格式不正确")
+            return true
+        }
+        // 取消该任务的等待与提醒，只移除这一条定时（同账号的另一条定时保留）
+        cancelWaitTask(job)
+        DXNotifications.shared.cancelBackup(job)
+        DXStore.shared.removeJob(job)
+        if runningAccountIDs.contains(job.accountID) {
+            DXStore.shared.log(name, "\(reason)：该账号正在抢购中，跳过本次补抢")
+            return true
+        }
+        let remaining = DXStore.shared.jobs(for: job.accountID)
+        if !remaining.isEmpty {
+            DXStore.shared.log(DXStore.shared.displayName(account),
+                               "队列中还有 \(remaining.count) 个定时任务，本次结束后按时间顺序继续执行")
+        }
+        account.state = .running
+        account.targetServerAt = 0
+        DXStore.shared.updateAccount(account)
+        runningAccountIDs.insert(job.accountID)
+        let lateMs = now - startAt
+        let lateText: String
+        if lateMs <= 0 {
+            lateText = "距开抢还有 \(String(format: "%.1f", Double(-lateMs) / 1000)) 秒"
+        } else {
+            lateText = "开抢后 \(String(format: "%.1f", Double(lateMs) / 1000)) 秒"
+        }
+        let title = job.productTitle.isEmpty ? "商品 \(job.productID)" : job.productTitle
+        DXStore.shared.log(name, "\(DXClock.shared.stamp()) \(reason)：定时 \(DXConfig.formatClock(job.targetServerAt)) 已过点，立即补抢「\(title)」（\(lateText)）")
+        DXStore.shared.logSystem("保活", "\(reason)：为 \(name) 补抢「\(title)」（\(lateText)）")
+        syncKeepAlive()
+        launchEngine(accountID: job.accountID, session: session, name: name, productID: job.productID)
+        return true
     }
 
     // MARK: - 定时 / 立即运行 / 停止
@@ -127,23 +224,38 @@ final class DXScheduler {
         "该账号近30天抢购已达上限，\(limit.untilDateText) 前不参与抢购/定时"
     }
 
-    /// 从 0元购预告列表点选商品后定时（开抢前 3 秒）
-    func schedule(accountID: UUID, product: Product) {
-        guard var account = DXStore.shared.account(accountID) else { return }
+    /// 从 0元购预告列表点选商品后定时（开抢前 3 秒）。同一账号最多同时 2 条定时（按时间先后执行），
+    /// 同一触发时刻不允许重复。返回是否成功加入队列。
+    @discardableResult
+    func schedule(accountID: UUID, product: Product) -> Bool {
+        guard var account = DXStore.shared.account(accountID) else { return false }
+        let name = DXStore.shared.displayName(account)
         if let limit = DXStore.shared.grabLimit(accountID: accountID) {
-            DXStore.shared.log(DXStore.shared.displayName(account),
-                               "⛔ 无法定时：\(limitBlockNote(limit))")
-            return
+            DXStore.shared.log(name, "⛔ 无法定时：\(limitBlockNote(limit))")
+            return false
         }
         guard account.hasSession else {
-            DXStore.shared.log(DXStore.shared.displayName(account), "无法定时：尚未登录，请先点击「登录」获取 Cookie")
-            return
+            DXStore.shared.log(name, "无法定时：尚未登录，请先点击「登录」获取 Cookie")
+            return false
         }
         guard product.startAtMs > 0 else {
-            DXStore.shared.log(DXStore.shared.displayName(account), "无法定时：商品缺少开抢时间")
-            return
+            DXStore.shared.log(name, "无法定时：商品缺少开抢时间")
+            return false
+        }
+        if runningAccountIDs.contains(accountID) || account.state == .running {
+            DXStore.shared.log(name, "无法定时：该账号正在抢购中，请等待本次任务结束")
+            return false
         }
         let target = product.startAtMs - DXConfig.earlyMs
+        let existing = DXStore.shared.jobs(for: accountID)
+        if existing.count >= 2 {
+            DXStore.shared.log(name, "无法定时：每个账号最多同时 2 个定时任务（已有 \(existing.count) 个），请先取消一个")
+            return false
+        }
+        if existing.contains(where: { $0.targetServerAt == target }) {
+            DXStore.shared.log(name, "无法定时：该账号在 \(DXConfig.formatClock(product.startAtMs)) 开抢已有定时，请换一个时间")
+            return false
+        }
         account.productId = product.tId
         account.productTitle = product.title
         account.productStartAt = product.startAtMs
@@ -151,25 +263,26 @@ final class DXScheduler {
 
         if target <= DXClock.shared.nowServerMs() + 200 {
             runNow(accountID: accountID)
-            return
+            return true
         }
-        cancelJob(accountID: accountID, silent: true)
         let job = ScheduledJob(accountID: accountID,
-                               label: DXStore.shared.displayName(account),
+                               label: name,
                                productID: product.tId,
                                productTitle: product.title,
                                targetServerAt: target,
                                durationSec: DXConfig.durationSec,
                                createdAt: Date())
         DXStore.shared.setJob(job)
+        let queue = DXStore.shared.jobs(for: accountID)
         account.state = .scheduled
-        account.targetServerAt = target
+        account.targetServerAt = queue.first?.targetServerAt ?? target
         DXStore.shared.updateAccount(account)
-        waitingAccountIDs.insert(accountID)
+        waitingJobIDs.insert(job.id)
         DXNotifications.shared.scheduleBackup(for: job, accountName: job.label)
-        DXStore.shared.log(job.label, "已为 \(job.label) 定时：\(DXConfig.formatClock(product.startAtMs)) 开抢（提前 3 秒，\(DXConfig.formatClock(target)) 启动）")
+        DXStore.shared.log(job.label, "已为 \(job.label) 定时：\(DXConfig.formatClock(product.startAtMs)) 开抢（提前 3 秒，\(DXConfig.formatClock(target)) 启动）· 队列 \(queue.count)/2")
         startWaitTask(job)
         syncKeepAlive()
+        return true
     }
 
     /// 定时前先用该账号 Cookie 校验它能否看到已选商品（站点带账号 Cookie 会过滤商品，看不到的也抢不了）；
@@ -186,6 +299,23 @@ final class DXScheduler {
               account.productStartAt - DXConfig.earlyMs >= DXClock.shared.nowServerMs() - 1000 else {
             return .needPick
         }
+        let target = account.productStartAt - DXConfig.earlyMs
+        if runningAccountIDs.contains(accountID) || account.state == .running {
+            let msg = "该账号正在抢购中，请等待本次任务结束"
+            DXStore.shared.log(name, "无法定时：\(msg)")
+            return .blocked(msg)
+        }
+        let existing = DXStore.shared.jobs(for: accountID)
+        if existing.count >= 2 {
+            let msg = "该账号已有 2 个定时任务，请先取消一个"
+            DXStore.shared.log(name, "无法定时：\(msg)")
+            return .blocked(msg)
+        }
+        if existing.contains(where: { $0.targetServerAt == target }) {
+            let msg = "该账号在 \(DXConfig.formatClock(account.productStartAt)) 开抢已有定时"
+            DXStore.shared.log(name, "无法定时：\(msg)")
+            return .blocked(msg)
+        }
         let sellType = account.productStartAt <= DXClock.shared.nowServerMs() ? 1 : 2
         let vis = await DXAPI.checkProductVisibility(session: account.session,
                                                     productID: productID,
@@ -200,8 +330,10 @@ final class DXScheduler {
                             taskCount: -1, remainCount: -1, isRemain: true)
             if p.startAtMs - DXConfig.earlyMs <= DXClock.shared.nowServerMs() + 200 {
                 runNow(accountID: accountID)
+            } else if schedule(accountID: accountID, product: p) {
+                return .scheduled
             } else {
-                schedule(accountID: accountID, product: p)
+                return .blocked("无法定时：该账号已有 2 个定时任务或该时刻已定时")
             }
             return .scheduled
         case .restricted:
@@ -263,30 +395,64 @@ final class DXScheduler {
         syncKeepAlive()
     }
 
+    /// 取消某账号全部定时（手机「停止」/ 删除账号 / 授权失效等）
     func cancelJob(accountID: UUID, silent: Bool = false) {
-        waitTasks[accountID]?.cancel()
-        waitTasks.removeValue(forKey: accountID)
-        waitingAccountIDs.remove(accountID)
+        let jobs = DXStore.shared.jobs(for: accountID)
+        for job in jobs {
+            cancelWaitTask(job)
+            DXNotifications.shared.cancelBackup(job)
+        }
         DXNotifications.shared.cancelBackup(accountID: accountID)
-        let hadJob = DXStore.shared.job(for: accountID) != nil
-        DXStore.shared.removeJob(accountID)
+        DXStore.shared.removeJobs(for: accountID)
         if var account = DXStore.shared.account(accountID),
            account.state == .scheduled || account.state == .waiting {
             account.state = .stopped
             account.targetServerAt = 0
             DXStore.shared.updateAccount(account)
-            if hadJob && !silent {
-                DXStore.shared.log(DXStore.shared.displayName(account), "已取消定时")
+            if !jobs.isEmpty && !silent {
+                DXStore.shared.log(DXStore.shared.displayName(account), "已取消定时（\(jobs.count) 个）")
             }
         }
         syncKeepAlive()
     }
 
+    /// 取消单条定时（同一账号的其他定时继续保留并按顺序执行）
+    func cancelJob(_ job: ScheduledJob, silent: Bool = false) {
+        cancelWaitTask(job)
+        DXNotifications.shared.cancelBackup(job)
+        DXStore.shared.removeJob(job)
+        if var account = DXStore.shared.account(job.accountID) {
+            let remaining = DXStore.shared.jobs(for: job.accountID)
+            if let next = remaining.first, account.state != .running {
+                account.state = .scheduled
+                account.targetServerAt = next.targetServerAt
+                DXStore.shared.updateAccount(account)
+            } else if remaining.isEmpty,
+                      account.state == .scheduled || account.state == .waiting {
+                account.state = .stopped
+                account.targetServerAt = 0
+                DXStore.shared.updateAccount(account)
+                if !silent {
+                    DXStore.shared.log(DXStore.shared.displayName(account),
+                                       "已取消定时：\(DXConfig.formatClock(job.targetServerAt)) 开抢")
+                }
+            }
+        }
+        syncKeepAlive()
+    }
+
+    private func cancelWaitTask(_ job: ScheduledJob) {
+        waitTasks[job.id]?.cancel()
+        waitTasks.removeValue(forKey: job.id)
+        waitingJobIDs.remove(job.id)
+    }
+
     // MARK: - 定时等待流程
 
     private func startWaitTask(_ job: ScheduledJob) {
-        waitTasks[job.accountID]?.cancel()
-        waitTasks[job.accountID] = Task { [weak self] in
+        waitTasks[job.id]?.cancel()
+        waitingJobIDs.insert(job.id)
+        waitTasks[job.id] = Task { [weak self] in
             await self?.waitForJob(job)
         }
     }
@@ -294,16 +460,17 @@ final class DXScheduler {
     private func waitForJob(_ job: ScheduledJob) async {
         let target = job.targetServerAt
         let name = job.label
+        let stillExists: () -> Bool = { DXStore.shared.job(id: job.id) != nil }
 
         // 提前 5 分钟重新校准服务器时钟
         let preWake = target - DXConfig.preWakeMs
         if DXClock.shared.nowServerMs() < preWake {
             await sleepUntilServerMs(preWake)
-            guard !Task.isCancelled, DXStore.shared.job(for: job.accountID) != nil else { return }
+            guard !Task.isCancelled, stillExists() else { return }
         }
         do {
             let offset = try await DXAPI.fetchServerOffset()
-            guard !Task.isCancelled, DXStore.shared.job(for: job.accountID) != nil else { return }
+            guard !Task.isCancelled, stillExists() else { return }
             let old = DXClock.shared.offset
             DXClock.shared.forceUpdate(offset)
             DXStore.shared.log(name, "\(DXClock.shared.stamp()) 定时前时间校准：时钟偏移修正 \(offset - old >= 0 ? "+" : "")\(offset - old) 毫秒，进入准点等待")
@@ -315,7 +482,7 @@ final class DXScheduler {
         let recheckAt = target - DXConfig.recheckLeadMs
         if DXClock.shared.nowServerMs() < recheckAt {
             await sleepUntilServerMs(recheckAt)
-            guard !Task.isCancelled, DXStore.shared.job(for: job.accountID) != nil else { return }
+            guard !Task.isCancelled, stillExists() else { return }
         }
         if DXClock.shared.nowServerMs() < target - 1000 {
             if let acc = DXStore.shared.account(job.accountID), let session = DXConfig.extractSessionValue(acc.session) {
@@ -324,7 +491,7 @@ final class DXScheduler {
                     if let refreshed = await autoRelogin(accountID: job.accountID), !refreshed.isEmpty {
                         DXStore.shared.log(name, "\(DXClock.shared.stamp()) 定时前 Cookie 已过期，已自动重登并继续等待")
                     } else {
-                        cancelJob(accountID: job.accountID)
+                        cancelJob(accountID: job.accountID, silent: true)
                         if var a = DXStore.shared.account(job.accountID) {
                             a.state = .sessionInvalid
                             a.targetServerAt = 0
@@ -339,14 +506,29 @@ final class DXScheduler {
         }
 
         await sleepUntilServerMs(target)
-        guard !Task.isCancelled, DXStore.shared.job(for: job.accountID) != nil else { return }
+        guard !Task.isCancelled, stillExists() else { return }
+
+        // 同一账号前一个抢购仍在进行（时长 8 秒）：排队等它结束再启动下一条定时
+        var queuedWaitMs: Int64 = 0
+        if runningAccountIDs.contains(job.accountID) {
+            let waitStart = DXClock.shared.nowServerMs()
+            while runningAccountIDs.contains(job.accountID) && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard !Task.isCancelled, stillExists() else { return }
+            queuedWaitMs = max(0, DXClock.shared.nowServerMs() - waitStart)
+            if queuedWaitMs > 0 {
+                DXStore.shared.log(name, "⏳ 前一个抢购进行中，排队等待约 \(queuedWaitMs / 1000) 秒后启动定时 \(DXConfig.formatClock(target))")
+            }
+        }
 
         let now = DXClock.shared.nowServerMs()
-        if now > target + DXConfig.lateGraceMs {
+        let graceViolation = queuedWaitMs == 0 ? now > target + DXConfig.lateGraceMs : now > job.startServerAt + DXConfig.catchUpWindowMs
+        if graceViolation {
             let lateSec = max(1, (now - target) / 1000)
-            let msg = "定时 \(DXConfig.formatClock(target)) 启动失败：系统延迟约 \(lateSec) 秒（超过 \(DXConfig.lateGraceMs / 1000) 秒宽限），已放弃本次抢购"
-            cancelJob(accountID: job.accountID, silent: true)
-            if var a = DXStore.shared.account(job.accountID) {
+            let msg = "定时 \(DXConfig.formatClock(target)) 启动失败：系统延迟约 \(lateSec) 秒（超过允许宽限），已放弃本次抢购"
+            cancelJob(job, silent: true)
+            if var a = DXStore.shared.account(job.accountID), DXStore.shared.jobs(for: job.accountID).isEmpty {
                 a.state = .failed
                 a.targetServerAt = 0
                 a.statusNote = msg
@@ -357,10 +539,11 @@ final class DXScheduler {
             return
         }
 
-        cancelJob(accountID: job.accountID, silent: true)
+        cancelJob(job, silent: true)
         guard var account = DXStore.shared.account(job.accountID) else { return }
         guard let session = DXConfig.extractSessionValue(account.session) else {
             account.state = .sessionInvalid
+            account.targetServerAt = DXStore.shared.jobs(for: job.accountID).first?.targetServerAt ?? 0
             DXStore.shared.updateAccount(account)
             DXNotifications.shared.notifyResult(accountID: job.accountID, accountName: name, result: .sessionInvalid)
             return
@@ -370,7 +553,7 @@ final class DXScheduler {
         DXStore.shared.updateAccount(account)
         runningAccountIDs.insert(job.accountID)
         let lag = now - target
-        DXStore.shared.log(name, "\(DXClock.shared.stamp()) 定时 \(DXConfig.formatClock(target)) 已到（提前 3 秒）开始抢购 · 启动偏差 \(lag >= 0 ? "+" : "")\(lag) 毫秒")
+        DXStore.shared.log(name, "\(DXClock.shared.stamp()) 定时 \(DXConfig.formatClock(target)) 已到（提前 3 秒）开始抢购 · 启动偏差 \(lag >= 0 ? "+" : "")\(lag) 毫秒" + (queuedWaitMs > 0 ? " · 队列等待 \(queuedWaitMs / 1000) 秒" : ""))
         syncKeepAlive()
         launchEngine(accountID: job.accountID, session: session, name: name, productID: job.productID)
     }
@@ -460,6 +643,13 @@ final class DXScheduler {
             DXNotifications.shared.notifyResult(accountID: accountID, accountName: name, result: result, imageURL: imageURL)
             self.runningAccountIDs.remove(accountID)
             self.engineTasks.removeValue(forKey: accountID)
+            // 同一账号还有下一条定时在排队：把状态切回定时中，保持卡片显示正确
+            if let next = DXStore.shared.jobs(for: accountID).first,
+               var acc = DXStore.shared.account(accountID) {
+                acc.state = .scheduled
+                acc.targetServerAt = next.targetServerAt
+                DXStore.shared.updateAccount(acc)
+            }
             self.syncKeepAlive()
         }
     }

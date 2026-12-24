@@ -83,9 +83,9 @@ struct Account: Codable, Identifiable, Equatable {
 }
 
 /// 定时任务快照：应用重启 / 后台恢复后按它重建等待与本地通知。
+/// 支持同一账号最多 2 个定时（按时间先后排队），id 由账号 + 触发时间唯一确定。
 struct ScheduledJob: Codable, Identifiable, Equatable {
-    /// 与账号 id 相同，一个账号同时只有一个待执行定时
-    var id: UUID { accountID }
+    var id: String { "\(accountID.uuidString)-\(targetServerAt)" }
     var accountID: UUID
     var label: String
     var productID: String

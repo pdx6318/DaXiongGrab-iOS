@@ -26,8 +26,10 @@ enum DXConfig {
     static let recheckLeadMs: Int64 = 8000
     /// 定时等待期每 15 分钟复验一次 Cookie
     static let recheckIntervalMs: Int64 = 15 * 60_000
-    /// 迟到保护宽限 1 秒
+    /// 迟到保护宽限 1 秒（进程仍在但读取误差）
     static let lateGraceMs: Int64 = 1000
+    /// 应用被上划关闭后重新打开 / 点击提醒通知时的补抢窗口：开抢后 30 秒内仍立即发起抢购
+    static let catchUpWindowMs: Int64 = 30_000
     static let connectTimeout: TimeInterval = 3.0
     static let readTimeout: TimeInterval = 3.0
     /// 抢购请求读超时：服务器在开抢瞬间会先压住请求再放行，3 秒会在开抢点把请求掐断，需放宽到 6 秒
@@ -267,4 +269,15 @@ enum DXConfig {
         if untilMs <= now { untilMs = now + 30 * 86_400_000 }
         return DXGrabLimit(message: message, untilMs: untilMs, detectedAt: now)
     }
+}
+
+/// 应用版本号（读取打包后的 Info.plist，构建时由 CI 自动递增）
+enum DXAppInfo {
+    static var version: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "-"
+    }
+    static var build: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "-"
+    }
+    static var text: String { "v\(version)（build \(build)）" }
 }

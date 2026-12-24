@@ -411,9 +411,25 @@ struct ProductListView: View {
                 showToast("该账号尚未登录，请先返回首页点击「登陆」")
                 return
             }
-            guard !acc.state.isActive else {
-                showToast("该账号正在任务中，请先停止后再操作")
-                return
+            if action == .runNow {
+                guard !acc.state.isActive else {
+                    showToast("该账号正在任务中，请先停止后再操作")
+                    return
+                }
+            } else {
+                if scheduler.runningAccountIDs.contains(id) || acc.state == .running {
+                    showToast("该账号正在抢购中，请等待本次任务结束")
+                    return
+                }
+                let pending = store.jobs(for: id)
+                if pending.count >= 2 {
+                    showToast("该账号已有 2 个定时任务，请先取消一个后再添加")
+                    return
+                }
+                if pending.contains(where: { $0.targetServerAt == product.startAtMs - DXConfig.earlyMs }) {
+                    showToast("该账号在这个开抢时间已有定时任务")
+                    return
+                }
             }
             if action == .schedule, !canSchedule(product) {
                 return
@@ -468,15 +484,29 @@ struct ProductListView: View {
         case .schedule:
             guard canSchedule(product) else { return }
             var okCount = 0
-            for id in allowedIDs where store.account(id)?.hasSession == true && store.account(id)?.state.isActive == false {
-                DXScheduler.shared.schedule(accountID: id, product: product)
-                okCount += 1
+            let target = product.startAtMs - DXConfig.earlyMs
+            var skipped = 0
+            for id in allowedIDs {
+                guard let acc = store.account(id), acc.hasSession else { skipped += 1; continue }
+                let pending = store.jobs(for: id)
+                if scheduler.runningAccountIDs.contains(id) || acc.state == .running
+                    || pending.count >= 2
+                    || pending.contains(where: { $0.targetServerAt == target }) {
+                    skipped += 1
+                    continue
+                }
+                if DXScheduler.shared.schedule(accountID: id, product: product) {
+                    okCount += 1
+                } else {
+                    skipped += 1
+                }
             }
             if okCount > 0 {
                 onScheduled()
-                showToast("已定时：\(DXConfig.formatProductStart(product.startAtMs)) 开抢（提前 3 秒，\(okCount) 个账号）")
+                let skipText = skipped > 0 ? " · 跳过 \(skipped) 个（已满 2 个/同时间已定时/不可用）" : ""
+                showToast("已定时：\(DXConfig.formatProductStart(product.startAtMs)) 开抢（提前 3 秒，\(okCount) 个账号）\(skipText)")
             } else {
-                showToast("没有可用的已登录账号（未登录或正在任务中）")
+                showToast("没有可定时账号（未登录 / 正在抢购 / 已有 2 个定时 / 该时间已定时）")
             }
         }
     }
@@ -602,8 +632,31 @@ private struct AccountChooserSheet: View {
     @State private var checks: [UUID: AccountCheckState] = [:]
     @State private var checkingAll = false
 
+    private var scheduler: DXScheduler { DXScheduler.shared }
+
+    private func pendingJobs(_ acc: Account) -> [ScheduledJob] {
+        store.jobs(for: acc.id)
+    }
+
+    private func sameTimeScheduled(_ acc: Account) -> Bool {
+        let target = product.startAtMs - DXConfig.earlyMs
+        return pendingJobs(acc).contains { $0.targetServerAt == target }
+    }
+
+    /// 是否可参与本次操作（定时允许已有 1 个定时的账号再加，最多 2 个且同一时间不能重复）
+    private func canAddSchedule(_ acc: Account) -> Bool {
+        pendingJobs(acc).count < 2 && !sameTimeScheduled(acc)
+    }
+
     private var eligible: [Account] {
-        accounts.filter { $0.hasSession && !$0.state.isActive && store.grabLimit(accountID: $0.id) == nil }
+        accounts.filter { acc in
+            guard acc.hasSession, store.grabLimit(accountID: acc.id) == nil else { return false }
+            let running = scheduler.runningAccountIDs.contains(acc.id) || acc.state == .running
+            if action == .schedule {
+                return !running && canAddSchedule(acc)
+            }
+            return !acc.state.isActive && !running
+        }
     }
 
     private var visibleAccounts: [Account] {
@@ -676,12 +729,22 @@ private struct AccountChooserSheet: View {
     }
 
     private func stateFor(_ acc: Account) -> AccountCheckState? {
-        guard acc.hasSession, !acc.state.isActive, store.grabLimit(accountID: acc.id) == nil else { return nil }
+        guard acc.hasSession, store.grabLimit(accountID: acc.id) == nil else { return nil }
+        let running = scheduler.runningAccountIDs.contains(acc.id) || acc.state == .running
+        if action == .runNow && (acc.state.isActive || running) { return nil }
+        if action == .schedule && running { return nil }
         return checks[acc.id] ?? .checking
     }
 
     private func rowEnabled(_ acc: Account) -> Bool {
-        acc.hasSession && !acc.state.isActive && store.grabLimit(accountID: acc.id) == nil && stateFor(acc) == .visible
+        guard acc.hasSession, store.grabLimit(accountID: acc.id) == nil else { return false }
+        let running = scheduler.runningAccountIDs.contains(acc.id) || acc.state == .running
+        if action == .schedule {
+            guard !running, canAddSchedule(acc) else { return false }
+        } else {
+            guard !acc.state.isActive, !running else { return false }
+        }
+        return stateFor(acc) == .visible
     }
 
     private func accountRow(_ acc: Account) -> some View {
@@ -734,14 +797,24 @@ private struct AccountChooserSheet: View {
 
     @ViewBuilder
     private func statusView(acc: Account, st: AccountCheckState?) -> some View {
-        if acc.state.isActive {
-            Text("任务中")
+        let running = scheduler.runningAccountIDs.contains(acc.id) || acc.state == .running
+        let pending = pendingJobs(acc)
+        if running {
+            Text("抢购中")
                 .font(.caption)
                 .foregroundStyle(AppTheme.state("warn"))
         } else if !acc.hasSession {
             Text("未登录")
                 .font(.caption)
                 .foregroundStyle(AppTheme.textHint)
+        } else if action == .schedule && sameTimeScheduled(acc) {
+            Text("该时间已定时")
+                .font(.caption)
+                .foregroundStyle(AppTheme.state("info"))
+        } else if action == .schedule && pending.count >= 2 {
+            Text("已定时 2/2（已满）")
+                .font(.caption)
+                .foregroundStyle(AppTheme.state("info"))
         } else {
             switch st ?? .checking {
             case .checking:
@@ -752,9 +825,15 @@ private struct AccountChooserSheet: View {
                         .foregroundStyle(AppTheme.textHint)
                 }
             case .visible:
-                Label("可抢", systemImage: "checkmark.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.state("success"))
+                if action == .schedule && !pending.isEmpty {
+                    Label("可再加定时 \(pending.count)/2", systemImage: "clock.badge.checkmark")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("info"))
+                } else {
+                    Label("可抢", systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("success"))
+                }
             case .restricted:
                 Text("不可抢 · 账号受限")
                     .font(.caption)
