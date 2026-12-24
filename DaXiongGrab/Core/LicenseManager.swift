@@ -85,17 +85,18 @@ final class LicenseManager {
             r.lastSeen = now
             LicenseStore.shared.save(r)
         }
-        // 全员限时免费：优先于作废 / 停用 / 到期判定（关闭免费后按原状态恢复）
-        if r.freeAccess {
-            return LicenseStatus(state: .active, now: now, expireAt: r.expireAt, activatedAt: r.activatedAt,
-                                 cardId: r.cardId, deviceCode: code, minutes: r.minutes, deviceGrant: r.deviceGrant,
-                                 offline: r.offline, freeAccess: true, message: "限时免费使用中")
-        }
+        // 被后台停用（设备停用 / 卡密作废 / 卡密绑定其他设备）：优先级最高，免费模式下也必须立即锁定
         if r.blocked {
             let reason = r.blockedReason.isEmpty ? "授权已被停用" : r.blockedReason
             return LicenseStatus(state: .revoked, now: now, expireAt: r.expireAt, activatedAt: r.activatedAt,
                                  cardId: r.cardId, deviceCode: code, minutes: r.minutes, deviceGrant: r.deviceGrant,
                                  offline: r.offline, freeAccess: false, message: reason)
+        }
+        // 全员限时免费：未被单独停用的设备直接可用（关闭免费后按原状态恢复）
+        if r.freeAccess {
+            return LicenseStatus(state: .active, now: now, expireAt: r.expireAt, activatedAt: r.activatedAt,
+                                 cardId: r.cardId, deviceCode: code, minutes: r.minutes, deviceGrant: r.deviceGrant,
+                                 offline: r.offline, freeAccess: true, message: "限时免费使用中")
         }
         if now >= r.expireAt {
             return LicenseStatus(state: .expired, now: now, expireAt: r.expireAt, activatedAt: r.activatedAt,
@@ -228,6 +229,11 @@ final class LicenseManager {
                 r = nr
             }
             r!.freeAccess = true
+            // 免费模式下后台对该设备单独点「停用」：立即锁定（恢复后下一次同步自动解除）
+            let d = devices?[myCode] as? [String: Any]
+            let banned = d.map { licenseBool($0["ban"]) } ?? false
+            r!.blocked = banned
+            r!.blockedReason = banned ? "该设备已被停用，请联系卖家" : ""
             if now > r!.lastSeen { r!.lastSeen = now }
             if m.updatedAt > r!.manifestAt { r!.manifestAt = m.updatedAt }
             r!.offline = false

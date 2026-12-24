@@ -117,12 +117,12 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R src/build/Build/Products/Release-iphoneos/AuthAdmin.app Payload/
-          zip -qry 授权管理台-1.0.2-unsigned.ipa Payload
-          ls -lh 授权管理台-1.0.2-unsigned.ipa
+          zip -qry 授权管理台-1.0.3-unsigned.ipa Payload
+          ls -lh 授权管理台-1.0.3-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: 授权管理台-1.0.2-unsigned-ipa
-          path: 授权管理台-1.0.2-unsigned.ipa
+          name: 授权管理台-1.0.3-unsigned-ipa
+          path: 授权管理台-1.0.3-unsigned.ipa
           if-no-files-found: error
