@@ -448,6 +448,9 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: .dxOpenAlerts)) { _ in
             selectedTab = 2
         }
+        .onReceive(NotificationCenter.default.publisher(for: .dxOpenKeepAlive)) { _ in
+            selectedTab = 2
+        }
         .onReceive(NotificationCenter.default.publisher(for: .slSelectTab)) { _ in
             selectedTab = 1
         }

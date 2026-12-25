@@ -57,7 +57,8 @@ final class SLScheduler {
             msg: msg,
             now: now,
             customHour: st.trialApplyCustom ? st.trialApplyHour : nil,
-            customMinute: st.trialApplyCustom ? st.trialApplyMinute : nil
+            customMinute: st.trialApplyCustom ? st.trialApplyMinute : nil,
+            customSecond: st.trialApplyCustom ? st.trialApplySecond : nil
         )
     }
 
@@ -521,7 +522,8 @@ final class SLScheduler {
         }
         let st = SLStore.shared
         if st.trialApplyCustom {
-            return SLConfig.nextHourApplyAt(nowMs: now, hour: st.trialApplyHour, minute: st.trialApplyMinute)
+            return SLConfig.nextHourApplyAt(nowMs: now, hour: st.trialApplyHour,
+                                            minute: st.trialApplyMinute, second: st.trialApplySecond)
         }
         let hour = d.requiredApplyHour
         if hour >= 0 { return SLConfig.nextHourApplyAt(nowMs: now, hour: hour, minute: 1) }

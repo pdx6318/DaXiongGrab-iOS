@@ -24,6 +24,7 @@ struct KeywordAlertView: View {
     @State private var orderCheckExpanded = true
     @State private var orderChecking = false
     @State private var vpnDisabledAlert = false
+    @State private var highlightKeepAlive = false
 
     private static let sectionIDs = [
         "intro", "keywords", "auto", "status", "keepAlive",
@@ -60,26 +61,43 @@ struct KeywordAlertView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    DXReorderableStack(
-                        page: "settings",
-                        allIDs: Self.sectionIDs,
-                        available: enabled ? Self.sectionIDs : ["intro", "orderCheck", "license", "systemLog"]
-                    ) { key in
-                        settingsSection(key)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        DXReorderableStack(
+                            page: "settings",
+                            allIDs: Self.sectionIDs,
+                            available: enabled ? Self.sectionIDs : ["intro", "keepAlive", "orderCheck", "license", "systemLog"]
+                        ) { key in
+                            settingsSection(key)
+                        }
+                        HStack(spacing: 6) {
+                            Text("抢购助手 \(DXAppInfo.text)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(AppTheme.textHint)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 2)
                     }
-                    HStack(spacing: 6) {
-                        Text("抢购助手 \(DXAppInfo.text)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(AppTheme.textHint)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, 2)
+                    .padding()
                 }
-                .padding()
+                .background(AppTheme.bg)
+                .onReceive(NotificationCenter.default.publisher(for: .dxOpenKeepAlive)) { _ in
+                    // 从「VPN 通道已关闭」通知进入：展开并滚动到后台保活（三选一）开关，短暂高亮
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        keepAliveExpanded = true
+                        highlightKeepAlive = true
+                    }
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 250_000_000)
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            proxy.scrollTo("keepAlive", anchor: .top)
+                        }
+                        try? await Task.sleep(nanoseconds: 2_400_000_000)
+                        withAnimation { highlightKeepAlive = false }
+                    }
+                }
             }
-            .background(AppTheme.bg)
             .navigationTitle("关键词提醒 · 推送设置")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
@@ -312,7 +330,7 @@ struct KeywordAlertView: View {
                         .foregroundStyle(AppTheme.textHint)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("总开关已关闭，关键词、自动定时、检测状态、后台保活与 PushPlus 栏目已隐藏。")
+                    Text("总开关已关闭，关键词、自动定时、检测状态与 PushPlus 栏目已隐藏；后台保活仍可单独设置。")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textHint)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1084,6 +1102,12 @@ struct KeywordAlertView: View {
                 }
             }
             .dxCard()
+            .id("keepAlive")
+            .overlay {
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(highlightKeepAlive ? AppTheme.brand : Color.clear, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
             .onAppear {
                 Task { await DXVPNTunnelManager.shared.syncFromPreferences() }
             }

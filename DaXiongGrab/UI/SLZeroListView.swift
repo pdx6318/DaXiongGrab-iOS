@@ -203,6 +203,7 @@ struct SLZeroListView: View {
                     store.save()
                 }
             }
+            store.mergeCatalogIDs(res.items.map { $0.id })
             let batch = res.items
             Task { @MainActor in await fillNextMap(for: batch) }
         } catch {

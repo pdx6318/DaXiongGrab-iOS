@@ -189,17 +189,18 @@ enum SLConfig {
         return (comps.hour ?? 0, comps.minute ?? 0)
     }
 
-    /// 下一个 hour:minute（北京时间；今天已过则取明天），返回 epoch 毫秒
-    static func nextHourApplyAt(nowMs: Int64, hour: Int, minute: Int) -> Int64 {
+    /// 下一个 hour:minute:second（北京时间；今天已过则取明天），返回 epoch 毫秒
+    static func nextHourApplyAt(nowMs: Int64, hour: Int, minute: Int, second: Int = 0) -> Int64 {
         let h = max(0, min(23, hour))
         let m = max(0, min(59, minute))
+        let s = max(0, min(59, second))
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = DXConfig.beijingZone
         let now = Date(timeIntervalSince1970: Double(nowMs) / 1000)
         var comps = cal.dateComponents([.year, .month, .day], from: now)
         comps.hour = h
         comps.minute = m
-        comps.second = 0
+        comps.second = s
         guard var target = cal.date(from: comps) else { return nowMs + 60_000 }
         if target.timeIntervalSince1970 * 1000 <= Double(nowMs) {
             target = cal.date(byAdding: .day, value: 1, to: target) ?? target.addingTimeInterval(86_400)
@@ -236,15 +237,16 @@ enum SLConfig {
 
     // MARK: - 提示文案解析
 
-    static func trialTimeText(hour: Int, minute: Int) -> String {
-        String(format: "%02d:%02d", max(0, min(23, hour)), max(0, min(59, minute)))
+    static func trialTimeText(hour: Int, minute: Int, second: Int = 0) -> String {
+        String(format: "%02d:%02d:%02d", max(0, min(23, hour)), max(0, min(59, minute)), max(0, min(59, second)))
     }
 
-    /// 根据接口提示计算重试时间：默认下一个 00:01；「请X点再来」取下一个 X:01。
-    /// 用户在「试用定时申请」栏设置了固定时间点时，直接取下一个自定义 HH:mm。
-    static func resolveRetryAt(msg: String, now: Int64, customHour: Int? = nil, customMinute: Int? = nil) -> Int64 {
+    /// 根据接口提示计算重试时间：默认下一个 00:01:00；「请X点再来」取下一个 X:01:00。
+    /// 用户在「试用定时申请」栏设置了固定时间点时，直接取下一个自定义 HH:mm:ss。
+    static func resolveRetryAt(msg: String, now: Int64,
+                               customHour: Int? = nil, customMinute: Int? = nil, customSecond: Int? = nil) -> Int64 {
         if let h = customHour, let m = customMinute {
-            return nextHourApplyAt(nowMs: now, hour: h, minute: m)
+            return nextHourApplyAt(nowMs: now, hour: h, minute: m, second: customSecond ?? 0)
         }
         var hour = parseRetryHour(msg)
         if hour < 0 { hour = 0 }

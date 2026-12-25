@@ -7,6 +7,8 @@ extension Notification.Name {
     static let dxResultNotice = Notification.Name("dxResultNotice")
     /// 点击关键词提醒通知 → 切到「设置」标签
     static let dxOpenAlerts = Notification.Name("dxOpenAlerts")
+    /// 点击「VPN 通道已关闭」通知 → 切到设置页并定位到后台保活开关
+    static let dxOpenKeepAlive = Notification.Name("dxOpenKeepAlive")
 }
 
 struct DXResultNotice: Identifiable {
@@ -242,6 +244,9 @@ final class DXNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         let module = (info["module"] as? String) ?? (kind.hasPrefix("sl_") ? "sl" : "dx")
         if kind == "keyword" {
             NotificationCenter.default.post(name: .dxOpenAlerts, object: nil)
+        } else if kind == "vpn_disabled" {
+            // 点击「VPN 通道已关闭」通知：打开 App 后直达后台保活（三选一）开关
+            NotificationCenter.default.post(name: .dxOpenKeepAlive, object: nil)
         } else if kind == "backup" {
             // 定时提醒通知：App 被上划关闭时进程已终止，点通知拉起 App 后立即补抢（开抢后 30 秒内有效）
             if let id = (info["accountID"] as? String).flatMap({ UUID(uuidString: $0) }) {

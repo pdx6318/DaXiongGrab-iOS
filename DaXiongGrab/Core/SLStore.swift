@@ -8,10 +8,14 @@ private struct SLSnapshot: Codable {
     /// 旧版日志字段：新版本日志走独立共享日志 SharedLogs/sl_run.log，仅用于一次性迁移
     var logs: [SLLogLine]?
     var grabOffsetSec: Int?
-    /// 试用定时申请的自定义时间点（北京时间，默认跟随接口提示的 00:01 / X:01）
+    /// 试用定时申请的自定义时间点（北京时间，精确到秒，默认跟随接口提示的 00:01:00 / X:01:00）
     var trialApplyCustom: Bool?
     var trialApplyHour: Int?
     var trialApplyMinute: Int?
+    var trialApplySecond: Int?
+    /// 搜索 / 列表浏览时缓存的全部商品 ID（用于隐藏批量申请自动取最新 ID）
+    var catalogIDs: [Int64]?
+    var catalogUpdatedAt: Int64?
     var notifiedOrderKeys: [String]?
     var nextMap: [String: [Int64]]?
     var lastOrderCheckAt: Int64?
@@ -39,6 +43,10 @@ final class SLStore {
     var trialApplyCustom: Bool = false
     var trialApplyHour: Int = 0
     var trialApplyMinute: Int = 1
+    var trialApplySecond: Int = 0
+    /// 全部商品 ID 缓存（试用 + 0元抢购），按降序保存，最多 8000 条
+    var catalogIDs: [Int64] = []
+    var catalogUpdatedAt: Int64 = 0
     var notifiedOrderKeys: [String] = []
     /// 下一波放库存时刻缓存：activityId → [nextAt(服务器时钟域), savedAt(本机毫秒)]
     var nextMap: [Int64: [Int64]] = [:]
@@ -103,6 +111,9 @@ final class SLStore {
         trialApplyCustom = snap.trialApplyCustom ?? false
         trialApplyHour = max(0, min(23, snap.trialApplyHour ?? 0))
         trialApplyMinute = max(0, min(59, snap.trialApplyMinute ?? 1))
+        trialApplySecond = max(0, min(59, snap.trialApplySecond ?? 0))
+        catalogIDs = (snap.catalogIDs ?? []).filter { $0 > 0 }
+        catalogUpdatedAt = snap.catalogUpdatedAt ?? 0
         notifiedOrderKeys = snap.notifiedOrderKeys ?? []
         lastOrderCheckAt = snap.lastOrderCheckAt ?? 0
         orderCheckEnabled = snap.orderCheckEnabled ?? true
@@ -148,6 +159,9 @@ final class SLStore {
                               trialApplyCustom: trialApplyCustom,
                               trialApplyHour: trialApplyHour,
                               trialApplyMinute: trialApplyMinute,
+                              trialApplySecond: trialApplySecond,
+                              catalogIDs: catalogIDs,
+                              catalogUpdatedAt: catalogUpdatedAt,
                               notifiedOrderKeys: notifiedOrderKeys,
                               nextMap: map, lastOrderCheckAt: lastOrderCheckAt,
                               orderCheckEnabled: orderCheckEnabled)
@@ -310,18 +324,34 @@ final class SLStore {
         save()
     }
 
-    /// 设置「试用定时申请」的定时时间；开启自定义时，把等待中的试用定时同步改到新的下一个时间点
-    func setTrialApplyTime(custom: Bool, hour: Int, minute: Int) {
+    /// 合并浏览 / 搜索得到的全部商品 ID 到缓存（隐藏批量申请用最新 ID 作为起点）
+    func mergeCatalogIDs(_ ids: [Int64]) {
+        let valid = ids.filter { $0 > 0 }
+        guard !valid.isEmpty else { return }
+        var set = Set(catalogIDs)
+        set.formUnion(valid)
+        catalogIDs = Array(set).sorted(by: >)
+        if catalogIDs.count > 8000 { catalogIDs = Array(catalogIDs.prefix(8000)) }
+        catalogUpdatedAt = DXClock.nowServerMs()
+        save()
+    }
+
+    var newestCatalogID: Int64 { catalogIDs.first ?? 0 }
+
+    /// 设置「试用定时申请」的定时时间（精确到秒）；开启自定义时，把等待中的试用定时同步改到新的下一个时间点
+    func setTrialApplyTime(custom: Bool, hour: Int, minute: Int, second: Int = 0) {
         trialApplyCustom = custom
         trialApplyHour = max(0, min(23, hour))
         trialApplyMinute = max(0, min(59, minute))
+        trialApplySecond = max(0, min(59, second))
         if custom {
             let now = DXClock.nowServerMs()
-            let target = SLConfig.nextHourApplyAt(nowMs: now, hour: trialApplyHour, minute: trialApplyMinute)
+            let target = SLConfig.nextHourApplyAt(nowMs: now, hour: trialApplyHour,
+                                                  minute: trialApplyMinute, second: trialApplySecond)
             for i in trialJobs.indices {
                 trialJobs[i].targetAt = target
             }
-            log("设置", "试用定时申请时间已设为每天 \(SLConfig.trialTimeText(hour: trialApplyHour, minute: trialApplyMinute))（等待中的定时已同步调整）")
+            log("设置", "试用定时申请时间已设为每天 \(trialTimeText)（等待中的定时已同步调整）")
         } else {
             log("设置", "试用定时申请时间已恢复跟随接口提示")
         }
@@ -329,6 +359,6 @@ final class SLStore {
     }
 
     var trialTimeText: String {
-        SLConfig.trialTimeText(hour: trialApplyHour, minute: trialApplyMinute)
+        SLConfig.trialTimeText(hour: trialApplyHour, minute: trialApplyMinute, second: trialApplySecond)
     }
 }

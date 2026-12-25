@@ -573,6 +573,8 @@ struct SLSearchView: View {
         }
         allZeros = zs
         loadedAt = SLConfig.clock(DXClock.nowServerMs())
+        // 缓存全部商品 ID，供隐藏批量申请自动取最新 ID 作为起点
+        store.mergeCatalogIDs(ts.map { $0.id } + zs.map { $0.id })
     }
 
     @MainActor

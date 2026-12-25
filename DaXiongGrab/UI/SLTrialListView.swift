@@ -336,6 +336,7 @@ struct SLTrialListView: View {
             total = res.total
             page = targetPage
             exhausted = res.items.count < SLConfig.trialPageSize || items.count >= res.total
+            store.mergeCatalogIDs(res.items.map { $0.id })
             let batch = res.items
             Task { @MainActor in await scanUpcoming(batch) }
         } catch {

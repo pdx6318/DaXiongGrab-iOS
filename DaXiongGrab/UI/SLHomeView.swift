@@ -7,6 +7,8 @@ enum SLRoute: Hashable {
     case trialList
     case search
     case pending(accountID: UUID?, kind: String, orderId: String)
+    /// 隐藏入口：长按首页「空闲中」状态卡进入批量试用申请
+    case slBatchApply
 }
 
 /// 石榴商品图：使用 16惠选 的 Referer / Origin / UA 绕过图床防盗链（复用共享图片加载缓存）
@@ -76,6 +78,8 @@ struct SLHomeView: View {
                     SLSearchView()
                 case .pending(let accountID, let kind, let orderId):
                     SLPendingWebView(accountID: accountID, kind: kind, orderId: orderId)
+                case .slBatchApply:
+                    SLBatchApplyView()
                 }
             }
             .sheet(isPresented: $showAddSheet) {
@@ -206,6 +210,12 @@ struct SLHomeView: View {
             }
         }
         .dxCard()
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.7).onEnded { _ in
+                path.append(.slBatchApply)
+            }
+        )
     }
 
     private func statusEntry(icon: String, title: String, action: @escaping () -> Void) -> some View {
@@ -912,6 +922,7 @@ struct SLTrialTimeSheet: View {
     @State private var custom: Bool = false
     @State private var hour: Int = 0
     @State private var minute: Int = 1
+    @State private var second: Int = 0
 
     var body: some View {
         NavigationStack {
@@ -920,7 +931,7 @@ struct SLTrialTimeSheet: View {
                     Text("设置试用定时申请时间")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(AppTheme.textPrimary)
-                    Text("默认跟随站点提示，在下一个 00:01（或提示的 X 点 01 分）自动重试申请。开启后可固定为每天指定时刻（北京时间）。")
+                    Text("默认跟随站点提示，在下一个 00:01:00（或提示的 X 点 01 分）自动重试申请。开启后可固定为每天指定时刻，精确到秒（北京时间）。")
                         .font(.caption)
                         .foregroundStyle(AppTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -933,56 +944,29 @@ struct SLTrialTimeSheet: View {
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(AppTheme.textPrimary)
                             Text(custom
-                                 ? "当前设定：每天 \(SLConfig.trialTimeText(hour: hour, minute: minute))"
-                                 : "当前：跟随接口提示（默认 00:01）")
+                                 ? "当前设定：每天 \(SLConfig.trialTimeText(hour: hour, minute: minute, second: second))"
+                                 : "当前：跟随接口提示（默认 00:01:00）")
                                 .font(.caption)
                                 .foregroundStyle(AppTheme.textHint)
                         }
                     }
                     .tint(AppTheme.brand)
-                    .disabled(false)
 
                     if custom {
-                        HStack(spacing: 10) {
-                            Picker("时", selection: $hour) {
-                                ForEach(0..<24, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
-                            }
-                            .pickerStyle(.menu)
-                            .frame(maxWidth: .infinity)
+                        HStack(spacing: 6) {
+                            timePicker(title: "时", range: 0..<24, value: $hour)
                             Text(":")
                                 .font(.title2.weight(.bold))
                                 .foregroundStyle(AppTheme.brand)
-                            Picker("分", selection: $minute) {
-                                ForEach(0..<60, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
-                            }
-                            .pickerStyle(.menu)
-                            .frame(maxWidth: .infinity)
+                            timePicker(title: "分", range: 0..<60, value: $minute)
+                            Text(":")
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(AppTheme.brand)
+                            timePicker(title: "秒", range: 0..<60, value: $second)
                         }
                         .padding(10)
                         .background(AppTheme.logBG)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
-
-                        let presets: [(hour: Int, minute: Int)] = [(0, 1), (8, 0), (12, 0), (20, 0), (23, 59)]
-                        HStack(spacing: 8) {
-                            ForEach(Array(presets.enumerated()), id: \.offset) { _, p in
-                                let selected = hour == p.hour && minute == p.minute
-                                if selected {
-                                    Button(SLConfig.trialTimeText(hour: p.hour, minute: p.minute)) {
-                                        hour = p.hour
-                                        minute = p.minute
-                                    }
-                                    .font(.caption.weight(.medium))
-                                    .buttonStyle(DXPrimaryButton(compact: true))
-                                } else {
-                                    Button(SLConfig.trialTimeText(hour: p.hour, minute: p.minute)) {
-                                        hour = p.hour
-                                        minute = p.minute
-                                    }
-                                    .font(.caption.weight(.medium))
-                                    .buttonStyle(DXOutlineButton(compact: true))
-                                }
-                            }
-                        }
                     }
                 }
                 .dxCard()
@@ -1002,7 +986,7 @@ struct SLTrialTimeSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        store.setTrialApplyTime(custom: custom, hour: hour, minute: minute)
+                        store.setTrialApplyTime(custom: custom, hour: hour, minute: minute, second: second)
                         dismiss()
                     }
                     .fontWeight(.semibold)
@@ -1012,8 +996,23 @@ struct SLTrialTimeSheet: View {
                 custom = store.trialApplyCustom
                 hour = store.trialApplyHour
                 minute = store.trialApplyMinute
+                second = store.trialApplySecond
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private func timePicker(title: String, range: Range<Int>, value: Binding<Int>) -> some View {
+        VStack(spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(AppTheme.textHint)
+            Picker(title, selection: value) {
+                ForEach(range, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+            }
+            .pickerStyle(.wheel)
+            .frame(maxWidth: .infinity, height: 90)
+            .compositingGroup()
+        }
     }
 }
