@@ -1011,7 +1011,7 @@ struct SLTrialTimeSheet: View {
                 ForEach(range, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
             }
             .pickerStyle(.wheel)
-            .frame(maxWidth: .infinity, height: 90)
+            .frame(maxWidth: .infinity, minHeight: 90, maxHeight: 90)
             .compositingGroup()
         }
     }
