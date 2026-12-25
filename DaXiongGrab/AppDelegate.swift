@@ -11,7 +11,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         UNUserNotificationCenter.current().delegate = notificationDelegate
         // 注册后台刷新兜底（需在启动完成前注册）
         MainActor.assumeIsolated {
+            DXShared.migrateIfNeeded()
             DXBackgroundRefresh.shared.register()
+            SharedLogHub.shared.start()
+            DXSyncCoordinator.shared.start()
+            _ = DXVPNTunnelManager.shared
         }
         return true
     }
@@ -42,6 +46,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             await DXKeywordAlerts.shared.checkIfDue()
             await SLScheduler.shared.checkIfDue()
             DXKeywordAlerts.shared.restart()
+            await DXVPNTunnelManager.shared.syncFromPreferences()
+            SharedLogHub.shared.reloadAll()
+            DXSyncCoordinator.shared.tick()
         }
         guard backgroundTask != .invalid else { return }
         application.endBackgroundTask(backgroundTask)
@@ -55,8 +62,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
             DXScheduler.shared.ensureKeepAliveRunning()
             DXKeepAlive.shared.reassertAfterBackground()
             DXStore.shared.pruneExpiredGrabLimits()
+            DXStore.shared.reloadStateIfChanged()
+            SLStore.shared.reloadStateIfChanged()
             await DXKeywordAlerts.shared.checkIfDue()
             await SLScheduler.shared.checkIfDue()
+            DXScheduler.shared.reconcileWithStore()
+            SLScheduler.shared.reconcileWithStore()
             DXStore.shared.save()
             SLStore.shared.save()
             completionHandler(.newData)

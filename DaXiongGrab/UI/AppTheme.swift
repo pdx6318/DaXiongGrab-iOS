@@ -83,10 +83,27 @@ extension View {
     }
 }
 
-/// 商品图加载：带 Referer / Origin 绕过图床防盗链
+/// 商品图加载：带 Referer / Origin 绕过图床防盗链；共享内存 + 磁盘缓存，后台降采样解码
 struct RemoteImageView: View {
     let url: URL?
+    var referer: String = DXConfig.referer
+    var origin: String = DXConfig.origin
+    var userAgent: String = DXConfig.userAgent
+    /// 目标解码最长边像素（按实际像素传入，行内小图 240，详情大图 720）
+    var maxPixelSize: CGFloat = 240
     @State private var image: UIImage?
+
+    init(url: URL?, referer: String = DXConfig.referer, origin: String = DXConfig.origin,
+         userAgent: String = DXConfig.userAgent, maxPixelSize: CGFloat = 240) {
+        self.url = url
+        self.referer = referer
+        self.origin = origin
+        self.userAgent = userAgent
+        self.maxPixelSize = maxPixelSize
+        if let url = url {
+            _image = State(initialValue: DXImageLoader.shared.memoryHit(url: url, maxPixelSize: maxPixelSize))
+        }
+    }
 
     var body: some View {
         Group {
@@ -105,16 +122,15 @@ struct RemoteImageView: View {
         }
         .task(id: url) {
             guard let url = url else { image = nil; return }
-            var req = URLRequest(url: url)
-            req.setValue(DXConfig.referer, forHTTPHeaderField: "Referer")
-            req.setValue(DXConfig.origin, forHTTPHeaderField: "Origin")
-            req.setValue(DXConfig.userAgent, forHTTPHeaderField: "User-Agent")
-            do {
-                let (data, _) = try await URLSession.shared.data(for: req)
-                image = UIImage(data: data)
-            } catch {
-                image = nil
+            if let hit = DXImageLoader.shared.memoryHit(url: url, maxPixelSize: maxPixelSize) {
+                if image == nil { image = hit }
+                return
             }
+            let loaded = await DXImageLoader.shared.load(
+                url: url, referer: referer, origin: origin, userAgent: userAgent, maxPixelSize: maxPixelSize
+            )
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
     }
 }

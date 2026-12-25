@@ -5,6 +5,7 @@ private struct SLSnapshot: Codable {
     var accounts: [SLAccount]?
     var grabTasks: [SLGrabTask]?
     var trialJobs: [SLTrialJob]?
+    /// 旧版日志字段：新版本日志走独立共享日志 SharedLogs/sl_run.log，仅用于一次性迁移
     var logs: [SLLogLine]?
     var grabOffsetSec: Int?
     var notifiedOrderKeys: [String]?
@@ -13,8 +14,8 @@ private struct SLSnapshot: Codable {
     var orderCheckEnabled: Bool?
 }
 
-/// 石榴模块独立状态：账号、0元预约、试用定时、日志、偏移秒数等持久化到 Documents/sl_state.json，
-/// 与大熊模块（dx_state.json）完全分开。
+/// 石榴模块独立状态：账号、0元预约、试用定时、偏移秒数等持久化到共享容器 State/sl_state.json，
+/// 与大熊模块（State/dx_state.json）完全分开；运行日志走独立共享日志 sl_run.log。
 @MainActor
 @Observable
 final class SLStore {
@@ -23,6 +24,7 @@ final class SLStore {
     var accounts: [SLAccount] = []
     var grabTasks: [SLGrabTask] = []
     var trialJobs: [SLTrialJob] = []
+    /// 石榴运行日志（来自 SharedLogs/sl_run.log，主 App 与隧道扩展共享）
     var logs: [SLLogLine] = []
     var grabOffsetSec: Int = SLConfig.defaultGrabOffsetSec
     var notifiedOrderKeys: [String] = []
@@ -35,12 +37,11 @@ final class SLStore {
     var nowServerMs: Int64 = DXClock.shared.nowServerMs()
 
     private let fileURL: URL
-    private var lastLogSave: Date = .distantPast
+    private var lastWriteStamp: String = ""
     private var tickTask: Task<Void, Never>?
 
     init() {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        fileURL = docs.appendingPathComponent("sl_state.json")
+        fileURL = DXShared.stateURL("sl_state.json")
         load()
         startTicker()
     }
@@ -55,13 +56,35 @@ final class SLStore {
         }
     }
 
+    private func loadLogLines() -> [SLLogLine] {
+        SharedLog.shared.load(.slRun).map {
+            SLLogLine(account: $0.account, text: $0.text, stamp: $0.stamp)
+        }
+    }
+
     func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let snap = try? JSONDecoder().decode(SLSnapshot.self, from: data) else { return }
+        guard let data = DXShared.readData(fileURL),
+              let snap = try? JSONDecoder().decode(SLSnapshot.self, from: data) else {
+            logs = loadLogLines()
+            lastWriteStamp = DXShared.fileStamp(fileURL)
+            return
+        }
+        if let old = snap.logs, !old.isEmpty {
+            SharedLog.shared.seedIfEmpty(.slRun, entries: old.map {
+                SharedLogEntry(stamp: $0.stamp, account: $0.account, text: $0.text)
+            })
+        }
+        let changed = apply(snap)
+        logs = loadLogLines()
+        lastWriteStamp = DXShared.fileStamp(fileURL)
+        if changed { save() }
+    }
+
+    @discardableResult
+    private func apply(_ snap: SLSnapshot) -> Bool {
         accounts = snap.accounts ?? []
         grabTasks = snap.grabTasks ?? []
         trialJobs = snap.trialJobs ?? []
-        logs = snap.logs ?? []
         grabOffsetSec = max(0, min(60, snap.grabOffsetSec ?? SLConfig.defaultGrabOffsetSec))
         notifiedOrderKeys = snap.notifiedOrderKeys ?? []
         lastOrderCheckAt = snap.lastOrderCheckAt ?? 0
@@ -85,35 +108,45 @@ final class SLStore {
                 changed = true
             }
         }
-        if changed { save() }
+        return changed
+    }
+
+    /// 另一进程（隧道扩展）更新了共享状态文件时同步到内存
+    @discardableResult
+    func reloadStateIfChanged() -> Bool {
+        let stamp = DXShared.fileStamp(fileURL)
+        guard !stamp.isEmpty, stamp != lastWriteStamp else { return false }
+        guard let data = DXShared.readData(fileURL),
+              let snap = try? JSONDecoder().decode(SLSnapshot.self, from: data) else { return false }
+        _ = apply(snap)
+        lastWriteStamp = stamp
+        return true
     }
 
     func save() {
         var map: [String: [Int64]] = [:]
         for (k, v) in nextMap { map[String(k)] = v }
-        let snap = SLSnapshot(accounts: accounts, grabTasks: grabTasks, trialJobs: trialJobs, logs: logs,
+        let snap = SLSnapshot(accounts: accounts, grabTasks: grabTasks, trialJobs: trialJobs, logs: nil,
                               grabOffsetSec: grabOffsetSec, notifiedOrderKeys: notifiedOrderKeys,
                               nextMap: map, lastOrderCheckAt: lastOrderCheckAt,
                               orderCheckEnabled: orderCheckEnabled)
         guard let data = try? JSONEncoder().encode(snap) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        DXShared.writeData(data, to: fileURL)
+        lastWriteStamp = DXShared.fileStamp(fileURL)
     }
 
     func log(_ account: String, _ text: String) {
-        let line = SLLogLine(account: account, text: text, stamp: DXClock.shared.stamp())
+        let stamp = DXClock.shared.stamp()
+        SharedLog.shared.append(.slRun, account: account, text: text, stamp: stamp)
+        let line = SLLogLine(account: account, text: text, stamp: stamp)
         logs.append(line)
-        // 多账号并发会产生大量日志：保留最近 5000 条，重启后仍能回看
+        // 多账号并发会产生大量日志：内存与共享文件都保留最近 5000 条
         if logs.count > 5000 { logs.removeFirst(logs.count - 5000) }
-        let now = Date()
-        if now.timeIntervalSince(lastLogSave) >= 1.0 {
-            lastLogSave = now
-            save()
-        }
     }
 
     func clearLogs() {
+        SharedLog.shared.clear(.slRun)
         logs.removeAll()
-        save()
     }
 
     // MARK: - 账号

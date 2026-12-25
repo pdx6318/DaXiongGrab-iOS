@@ -41,7 +41,9 @@ struct SLTrialListView: View {
                     emptyCard
                 } else {
                     ForEach(items) { p in
-                        trialRow(p)
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            trialRow(p)
+                        }
                     }
                     if !exhausted {
                         HStack {
@@ -177,7 +179,7 @@ struct SLTrialListView: View {
     // MARK: - 单行
 
     private func trialRow(_ p: SLTrialProduct) -> some View {
-        let now = store.nowServerMs
+        let now = DXClock.nowServerMs()
         let job = store.trialJob(p.id)
         let busy = busyIDs.contains(p.id)
         return VStack(alignment: .leading, spacing: 6) {

@@ -10,7 +10,8 @@ final class DXClock: @unchecked Sendable {
     private var offsetMs: Int64
 
     init() {
-        let saved = Int64(UserDefaults.standard.integer(forKey: Self.offsetKey))
+        DXShared.migrateIfNeeded()
+        let saved = Int64(DXShared.defaults.integer(forKey: Self.offsetKey))
         offsetMs = abs(saved) <= 12 * 3600 * 1000 ? saved : 0
     }
 
@@ -32,7 +33,7 @@ final class DXClock: @unchecked Sendable {
             : Int64((Double(old) * 0.6 + Double(newOffset) * 0.4).rounded())
         offsetMs = merged
         Self.lock.unlock()
-        UserDefaults.standard.set(Int(merged), forKey: Self.offsetKey)
+        DXShared.defaults.set(Int(merged), forKey: Self.offsetKey)
         return merged
     }
 
@@ -42,7 +43,7 @@ final class DXClock: @unchecked Sendable {
         Self.lock.lock()
         offsetMs = newOffset
         Self.lock.unlock()
-        UserDefaults.standard.set(Int(newOffset), forKey: Self.offsetKey)
+        DXShared.defaults.set(Int(newOffset), forKey: Self.offsetKey)
     }
 
     /// 当前服务器时钟（epoch 毫秒）

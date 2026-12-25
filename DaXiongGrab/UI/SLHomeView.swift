@@ -9,40 +9,14 @@ enum SLRoute: Hashable {
     case pending(accountID: UUID?, kind: String, orderId: String)
 }
 
-/// 石榴商品图：使用 16惠选 的 Referer / Origin / UA 绕过图床防盗链
+/// 石榴商品图：使用 16惠选 的 Referer / Origin / UA 绕过图床防盗链（复用共享图片加载缓存）
 struct SLImageView: View {
     let url: URL?
-    @State private var image: UIImage?
+    var maxPixelSize: CGFloat = 240
 
     var body: some View {
-        Group {
-            if let image = image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Rectangle()
-                    .fill(AppTheme.brandSoft)
-                    .overlay {
-                        Image(systemName: "photo")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.brand.opacity(0.6))
-                    }
-            }
-        }
-        .task(id: url) {
-            guard let url = url else { image = nil; return }
-            var req = URLRequest(url: url)
-            req.setValue(SLConfig.referer, forHTTPHeaderField: "Referer")
-            req.setValue(SLConfig.origin, forHTTPHeaderField: "Origin")
-            req.setValue(SLConfig.userAgent, forHTTPHeaderField: "User-Agent")
-            do {
-                let (data, _) = try await URLSession.shared.data(for: req)
-                image = UIImage(data: data)
-            } catch {
-                image = nil
-            }
-        }
+        RemoteImageView(url: url, referer: SLConfig.referer, origin: SLConfig.origin,
+                        userAgent: SLConfig.userAgent, maxPixelSize: maxPixelSize)
     }
 }
 
@@ -140,11 +114,17 @@ struct SLHomeView: View {
     // MARK: - 状态卡
 
     private var statusCard: some View {
+        // 倒计时放进 TimelineView，避免每 0.5 秒重算整个首页 body
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            statusCardContent(now: DXClock.nowServerMs())
+        }
+    }
+
+    private func statusCardContent(now: Int64) -> some View {
         let running = scheduler.runningActivityIDs.count
         let applying = scheduler.applyingProductIDs.count
         let grabWaiting = store.grabTasks.count
         let trialWaiting = store.trialJobs.count
-        let now = store.nowServerMs
         let next: Int64? = (store.grabTasks.map { $0.targetAt } + store.trialJobs.map { $0.targetAt })
             .filter { $0 > now }
             .min()
@@ -247,7 +227,7 @@ struct SLHomeView: View {
     // MARK: - 账号列表（可整体折叠，折叠后显示汇总）
 
     private var accountsSummary: (scheduled: Int, idle: Int, nextAt: Int64?) {
-        let now = store.nowServerMs
+        let now = DXClock.nowServerMs()
         var ids = Set<UUID>()
         var next: Int64?
         for t in store.grabTasks where t.targetAt > now {
@@ -579,7 +559,7 @@ struct SLAccountRow: View {
         _collapsed = State(initialValue: UserDefaults.standard.bool(forKey: "sl_collapsed_\(account.id.uuidString)"))
     }
 
-    private var now: Int64 { store.nowServerMs }
+    private var now: Int64 { DXClock.nowServerMs() }
 
     private var nextTask: (targetAt: Int64, title: String)? {
         let current = now
@@ -752,7 +732,6 @@ struct SLGrabTaskRow: View {
     }
 
     var body: some View {
-        let remain = task.targetAt - store.nowServerMs
         HStack(spacing: 10) {
             SLImageView(url: SLConfig.imageURL(task.img))
                 .frame(width: 44, height: 44)
@@ -762,11 +741,14 @@ struct SLGrabTaskRow: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
-                Text(remain > 0 ? "还有 \(SLConfig.countdown(remain)) · \(SLConfig.fullDateTime(task.targetAt)) 发起" : "即将执行…")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.state("info"))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let remain = task.targetAt - DXClock.nowServerMs()
+                    Text(remain > 0 ? "还有 \(SLConfig.countdown(remain)) · \(SLConfig.fullDateTime(task.targetAt)) 发起" : "即将执行…")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("info"))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
                 Text("整点后 \(task.offsetSec) 秒 · \(names)")
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textSecondary)
@@ -793,7 +775,6 @@ struct SLTrialJobRow: View {
     }
 
     var body: some View {
-        let remain = job.targetAt - store.nowServerMs
         HStack(spacing: 10) {
             SLImageView(url: SLConfig.imageURL(job.img))
                 .frame(width: 44, height: 44)
@@ -803,11 +784,14 @@ struct SLTrialJobRow: View {
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(AppTheme.textPrimary)
                     .lineLimit(1)
-                Text(remain > 0 ? "⏰ 还有 \(SLConfig.countdown(remain)) · \(SLConfig.fullDateTime(job.targetAt)) 自动申请" : "⏰ 即将申请…")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.state("info"))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let remain = job.targetAt - DXClock.nowServerMs()
+                    Text(remain > 0 ? "⏰ 还有 \(SLConfig.countdown(remain)) · \(SLConfig.fullDateTime(job.targetAt)) 自动申请" : "⏰ 即将申请…")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("info"))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
                 Text(names + (job.lastMsg.isEmpty ? "" : " · \(job.lastMsg)"))
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textSecondary)

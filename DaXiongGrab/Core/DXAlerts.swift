@@ -103,16 +103,56 @@ final class DXKeywordAlerts {
         Task { await checkIfDue() }
     }
 
+    private var loopSignature = ""
+
     /// 开关 / 关键词变化后调用：重启定时循环，并立即检查是否该检测
     func restart() {
         loopTask?.cancel()
         loopTask = nil
-        guard isEnabledAndReady else {
+        let s = DXStore.shared.alertSettings
+        loopSignature = Self.signature(s)
+        guard s.enabled && !s.cleanedKeywords.isEmpty else {
             nextCheckAt = 0
+            return
+        }
+        if DXTunnelMode.isTakeover {
+            // 隧道接管期间：主 App 只计算下次检测时间供界面显示，实际检测循环由扩展进程运行
+            let now = DXClock.shared.nowServerMs()
+            if s.lastCheckAt == 0 {
+                nextCheckAt = Self.isWithinWindow(now, settings: s) ? now : Self.nextSlot(after: now, settings: s)
+            } else {
+                nextCheckAt = Self.nextSlot(after: s.lastCheckAt, settings: s)
+            }
             return
         }
         loopTask = Task { [weak self] in
             await self?.runLoop()
+        }
+    }
+
+    private static func signature(_ s: DXAlertSettings) -> String {
+        "\(s.enabled)|\(s.cleanedKeywords.joined(separator: ","))|\(s.activeStartMinute)|\(s.activeEndMinute)|\(s.checkIntervalMin)|\(s.lastCheckAt)|\(s.pushplusToken.count)"
+    }
+
+    /// 隧道接管状态变化（主 App）：接管时停掉本地循环，解除后恢复并补一次到点检测
+    func tunnelModeChanged() {
+        restart()
+        if !DXTunnelMode.isTakeover {
+            Task { await checkIfDue() }
+        }
+    }
+
+    /// 扩展进程每秒调用：设置（开关 / 关键词 / 时段 / 间隔 / 上次检测时间）变化时重启循环
+    func reconcileWithStore() {
+        let s = DXStore.shared.alertSettings
+        let sig = Self.signature(s)
+        if sig != loopSignature {
+            restart()
+            if !DXTunnelMode.isTakeover {
+                Task { await checkIfDue() }
+            }
+        } else if loopTask == nil && isEnabledAndReady && !DXTunnelMode.isTakeover {
+            restart()
         }
     }
 

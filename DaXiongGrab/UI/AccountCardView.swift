@@ -152,7 +152,7 @@ struct AccountCardView: View {
                     .foregroundStyle(AppTheme.state("error"))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("截止 \(limit.untilDateText) 前该账号不参与抢购 / 定时 / 自动定时（还有 \(limit.remainingText(now: store.nowServerMs))），到期自动恢复。")
+            Text("截止 \(limit.untilDateText) 前该账号不参与抢购 / 定时 / 自动定时（还有 \(limit.remainingText(now: DXClock.nowServerMs()))），到期自动恢复。")
                 .font(.caption2)
                 .foregroundStyle(AppTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -200,7 +200,8 @@ struct AccountCardView: View {
             if !pendingJobs.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(pendingJobs) { job in
-                        let left = job.targetServerAt - store.nowServerMs
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let left = job.targetServerAt - DXClock.nowServerMs()
                         HStack(alignment: .center, spacing: 6) {
                             Image(systemName: "clock")
                                 .font(.caption2)
@@ -228,6 +229,7 @@ struct AccountCardView: View {
                         .padding(.vertical, 4)
                         .background(AppTheme.logBG)
                         .clipShape(RoundedRectangle(cornerRadius: 7))
+                        }
                     }
                     if pendingJobs.filter({ !$0.isPriority }).count >= 2 {
                         Text("该账号手动定时已满 2 个（关键词优先定时不计入），需先取消一个才能再加")

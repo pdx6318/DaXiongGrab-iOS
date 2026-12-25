@@ -80,6 +80,7 @@ final class SLScheduler {
     }
 
     private func restoreGrabTasks() {
+        if DXTunnelMode.isTakeover { return }
         let store = SLStore.shared
         let now = DXClock.nowServerMs()
         for task in store.grabTasks {
@@ -96,6 +97,7 @@ final class SLScheduler {
     }
 
     private func restoreTrialJobs() {
+        if DXTunnelMode.isTakeover { return }
         let store = SLStore.shared
         let now = DXClock.nowServerMs()
         let snapshot = store.trialJobs
@@ -225,6 +227,12 @@ final class SLScheduler {
 
     private func startGrabWaitTask(_ task: SLGrabTask) {
         grabWaitTasks[task.activityId]?.cancel()
+        if DXTunnelMode.isTakeover {
+            // 隧道接管期间由扩展进程执行预约抢购，主 App 不重复等待
+            grabWaitTasks.removeValue(forKey: task.activityId)
+            waitingGrabIDs.remove(task.activityId)
+            return
+        }
         waitingGrabIDs.insert(task.activityId)
         grabWaitTasks[task.activityId] = Task { [weak self] in
             await self?.runGrabTask(task)
@@ -543,6 +551,10 @@ final class SLScheduler {
 
     private func startTrialWaitTask(job: SLTrialJob) {
         trialWaitTasks[job.activityId]?.cancel()
+        if DXTunnelMode.isTakeover {
+            trialWaitTasks.removeValue(forKey: job.activityId)
+            return
+        }
         trialWaitTasks[job.activityId] = Task { [weak self] in
             await self?.runTrialJob(activityId: job.activityId)
         }
@@ -808,7 +820,7 @@ final class SLScheduler {
     private func startOrderCheckLoop() {
         orderCheckTask?.cancel()
         orderCheckTask = nil
-        guard SLStore.shared.orderCheckEnabled else { return }
+        guard SLStore.shared.orderCheckEnabled, !DXTunnelMode.isTakeover else { return }
         orderCheckTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard SLStore.shared.orderCheckEnabled else { return }
@@ -929,6 +941,82 @@ final class SLScheduler {
                 }
             }
             return true
+        }
+    }
+
+    // MARK: - 隧道接管 / 扩展进程同步
+
+    /// 隧道接管状态变化（主 App）：清空本地等待任务并重新登记；接管期间由扩展执行，解除后恢复本地定时
+    func tunnelModeChanged() {
+        for (_, t) in grabWaitTasks { t.cancel() }
+        grabWaitTasks.removeAll()
+        waitingGrabIDs.removeAll()
+        for (_, t) in trialWaitTasks { t.cancel() }
+        trialWaitTasks.removeAll()
+        orderCheckTask?.cancel()
+        orderCheckTask = nil
+        bootstrapped = false
+        bootstrap()
+    }
+
+    /// 扩展进程每秒调用：把共享状态里的 0 元预约 / 试用定时 / 订单巡检与当前等待 Task 对齐
+    func reconcileWithStore() {
+        guard !DXTunnelMode.isTakeover else { return }
+        let store = SLStore.shared
+        let now = DXClock.nowServerMs()
+
+        // 0 元抢购预约
+        let grabIds = Set(store.grabTasks.map { $0.activityId })
+        for (id, t) in grabWaitTasks where !grabIds.contains(id) {
+            t.cancel()
+            grabWaitTasks.removeValue(forKey: id)
+            waitingGrabIDs.remove(id)
+            SLNotifications.shared.cancelGrabBackup(activityId: id)
+        }
+        for id in waitingGrabIDs where !grabIds.contains(id) { waitingGrabIDs.remove(id) }
+        for task in store.grabTasks where grabWaitTasks[task.activityId] == nil {
+            if task.targetAt >= now - SLConfig.lateGraceMs {
+                startGrabWaitTask(task)
+            } else {
+                store.removeGrabTask(task.activityId)
+                SLNotifications.shared.cancelGrabBackup(activityId: task.activityId)
+                let msg = "0元抢购「\(task.displayTitle)」未能启动：已过点（应用与隧道均未运行或超过 \(SLConfig.lateGraceMs / 1000) 秒宽限），已放弃本次抢购"
+                store.log("抢购", "⚠ \(msg)")
+                SLNotifications.shared.notifyText(title: "0元抢购未执行", body: msg)
+            }
+        }
+
+        // 试用定时申请
+        let trialIds = Set(store.trialJobs.map { $0.activityId })
+        for (id, t) in trialWaitTasks where !trialIds.contains(id) {
+            t.cancel()
+            trialWaitTasks.removeValue(forKey: id)
+        }
+        for job in store.trialJobs where trialWaitTasks[job.activityId] == nil {
+            if job.targetAt > now {
+                startTrialWaitTask(job: job)
+            } else if now - job.targetAt <= 5 * 60_000 {
+                trialWaitTasks[job.activityId] = Task { [weak self] in
+                    await self?.runTrialJob(activityId: job.activityId)
+                }
+            } else {
+                let nt = SLConfig.resolveRetryAt(msg: job.lastMsg.isEmpty ? "请0点再来" : job.lastMsg, now: now)
+                if let idx = store.trialJobs.firstIndex(where: { $0.activityId == job.activityId }) {
+                    store.trialJobs[idx].targetAt = nt
+                    store.save()
+                    let updated = store.trialJobs[idx]
+                    store.log("石榴", "⏰ 「\(updated.displayTitle)」定时 \(SLConfig.fullDateTime(job.targetAt)) 因应用与隧道均未运行错过，已顺延到 \(SLConfig.fullDateTime(nt))")
+                    if updated.targetAt > DXClock.nowServerMs() { startTrialWaitTask(job: updated) }
+                }
+            }
+        }
+
+        // 待提交订单巡检
+        if store.orderCheckEnabled {
+            if orderCheckTask == nil { startOrderCheckLoop() }
+        } else if orderCheckTask != nil {
+            orderCheckTask?.cancel()
+            orderCheckTask = nil
         }
     }
 }

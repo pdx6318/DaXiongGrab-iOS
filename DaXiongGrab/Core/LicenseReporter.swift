@@ -35,7 +35,8 @@ enum LicenseReporter {
                                expireAt: r.expireAt, minutes: r.minutes, state: state)
         let sig = sign(msg)
         let now = LicenseServerClock.wallMs()
-        let ud = UserDefaults.standard
+        DXShared.migrateIfNeeded()
+        let ud = DXShared.defaults
         lock.lock()
         let sameSig = sig == (ud.string(forKey: lastSigKey) ?? "")
         let lastOk = Int64(ud.integer(forKey: lastOkKey))
@@ -66,7 +67,7 @@ enum LicenseReporter {
             do {
                 let (_, resp) = try await URLSession.shared.data(for: req)
                 if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                    UserDefaults.standard.set(Int(LicenseServerClock.wallMs()), forKey: lastOkKey)
+                    DXShared.defaults.set(Int(LicenseServerClock.wallMs()), forKey: lastOkKey)
                 }
             } catch {
                 // 尽力而为：上报失败不影响授权与业务功能

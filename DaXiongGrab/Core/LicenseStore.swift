@@ -45,11 +45,19 @@ final class LicenseStore {
 
     private var fileURL: URL? {
         let fm = FileManager.default
+        // 放到 App Group 共享容器，VPN 隧道扩展进程也要校验授权；无共享容器时回退旧版 Application Support 路径
+        if DXShared.isAppGroupAvailable {
+            return DXShared.containerURL.appendingPathComponent(fileName)
+        }
         guard let dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
         if !fm.fileExists(atPath: dir.path) {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        return dir.appendingPathComponent(fileName)
+        let target = dir.appendingPathComponent(fileName)
+        if !fm.fileExists(atPath: target.path), DXShared.isAppGroupAvailable == false {
+            // 无 App Group 时保持旧路径
+        }
+        return target
     }
 
     private func encode(_ r: AuthRecord) -> String? {
@@ -81,7 +89,19 @@ final class LicenseStore {
         return r
     }
 
+    private func migrateOldFileIfNeeded() {
+        guard DXShared.isAppGroupAvailable,
+              let url = fileURL,
+              !FileManager.default.fileExists(atPath: url.path),
+              let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
+        let old = dir.appendingPathComponent(fileName)
+        if FileManager.default.fileExists(atPath: old.path) {
+            try? FileManager.default.copyItem(at: old, to: url)
+        }
+    }
+
     private func readFile() -> AuthRecord? {
+        migrateOldFileIfNeeded()
         guard let url = fileURL,
               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = attrs[.size] as? NSNumber, size.intValue > 0, size.intValue < 64 * 1024,
@@ -93,7 +113,8 @@ final class LicenseStore {
         lock.lock()
         defer { lock.unlock() }
         if cacheLoaded { return cache }
-        let a = parseBlob(UserDefaults.standard.string(forKey: LicenseConfig.storeKey))
+        DXShared.migrateIfNeeded()
+        let a = parseBlob(DXShared.defaults.string(forKey: LicenseConfig.storeKey))
         let b = readFile()
         let result: AuthRecord?
         if a == nil {
@@ -112,7 +133,7 @@ final class LicenseStore {
         lock.lock()
         defer { lock.unlock() }
         guard let blob = buildBlob(record) else { return }
-        UserDefaults.standard.set(blob, forKey: LicenseConfig.storeKey)
+        DXShared.defaults.set(blob, forKey: LicenseConfig.storeKey)
         cache = record
         cacheLoaded = true
         if let url = fileURL {
@@ -127,7 +148,7 @@ final class LicenseStore {
         defer { lock.unlock() }
         cache = nil
         cacheLoaded = true
-        UserDefaults.standard.removeObject(forKey: LicenseConfig.storeKey)
+        DXShared.defaults.removeObject(forKey: LicenseConfig.storeKey)
         if let url = fileURL {
             try? FileManager.default.removeItem(at: url)
         }

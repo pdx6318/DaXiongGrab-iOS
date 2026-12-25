@@ -34,7 +34,6 @@ struct SLZeroListView: View {
     @State private var refreshedClock = ""
 
     var body: some View {
-        let now = store.nowServerMs
         let list = visibleItems
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
@@ -264,7 +263,8 @@ struct SLZeroListView: View {
 
     @MainActor
     private var visibleItems: [SLZeroProduct] {
-        let now = store.nowServerMs
+        // 使用非监听时钟：列表排序不随 0.5 秒倒计时全局重算（倒计时由行内 TimelineView 局部刷新）
+        let now = DXClock.nowServerMs()
         let filtered: [SLZeroProduct]
         switch mode {
         case .stockFirst:
@@ -323,10 +323,8 @@ struct SLZeroRow: View {
     }
 
     var body: some View {
-        let now = store.nowServerMs
         let task = store.grabTask(product.id)
         let running = scheduler.runningActivityIDs.contains(product.id)
-        let st = statusInfo(now: now, task: task, running: running)
         Button(action: onTap) {
             HStack(alignment: .top, spacing: 10) {
                 SLImageView(url: product.imageURL)
@@ -383,11 +381,7 @@ struct SLZeroRow: View {
                                 .foregroundStyle(AppTheme.brand)
                         }
                     }
-                    Text(st.text)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(AppTheme.state(st.color))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                    SLZeroStatusText(product: product, task: task, running: running)
                 }
                 Spacer(minLength: 2)
                 actionBadge(task: task, running: running)
@@ -398,24 +392,6 @@ struct SLZeroRow: View {
             .shadow(color: AppTheme.cardShadow.opacity(0.05), radius: 4, y: 1)
         }
         .buttonStyle(.plain)
-    }
-
-    private func statusInfo(now: Int64, task: SLGrabTask?, running: Bool) -> (text: String, color: String) {
-        if running { return ("抢购中…", "running") }
-        if let t = task {
-            if t.targetAt > now {
-                return ("已预约 · 还有 \(SLConfig.countdown(t.targetAt - now))", "info")
-            }
-            return ("已预约 · 即将执行…", "info")
-        }
-        if product.state == 7 || product.state == 8 { return ("已结束", "idle") }
-        if product.state == 5 && product.stock > 0 { return ("可抢购 · 剩余 \(product.stock) 件", "success") }
-        let nextAt = store.nextAt(of: product.id, now: now)
-        if nextAt > 0 { return ("即将开抢 · 还有 \(SLConfig.countdown(nextAt - now))", "info") }
-        if product.state == 4 { return ("即将上线 · 待放库存", "info") }
-        if product.state == 6 { return ("还有机会 · 点开查看放库存时间", "warn") }
-        if product.state == 5 { return ("已抢完 · 等待下一波", "warn") }
-        return ("状态 \(product.state)", "idle")
     }
 
     @ViewBuilder
@@ -463,6 +439,44 @@ struct SLZeroRow: View {
                     RoundedRectangle(cornerRadius: 8).stroke(AppTheme.brand, lineWidth: 1)
                 }
         }
+    }
+}
+
+/// 行内状态文字：仅这一小块每秒倒计时刷新，避免整张列表行 / 列表随全局时钟重算
+private struct SLZeroStatusText: View {
+    let product: SLZeroProduct
+    let task: SLGrabTask?
+    let running: Bool
+    @Bindable private var store = SLStore.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let now = DXClock.nowServerMs()
+            let st = statusInfo(now: now)
+            Text(st.text)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(AppTheme.state(st.color))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+    }
+
+    private func statusInfo(now: Int64) -> (text: String, color: String) {
+        if running { return ("抢购中…", "running") }
+        if let t = task {
+            if t.targetAt > now {
+                return ("已预约 · 还有 \(SLConfig.countdown(t.targetAt - now))", "info")
+            }
+            return ("已预约 · 即将执行…", "info")
+        }
+        if product.state == 7 || product.state == 8 { return ("已结束", "idle") }
+        if product.state == 5 && product.stock > 0 { return ("可抢购 · 剩余 \(product.stock) 件", "success") }
+        let nextAt = store.nextAt(of: product.id, now: now)
+        if nextAt > 0 { return ("即将开抢 · 还有 \(SLConfig.countdown(nextAt - now))", "info") }
+        if product.state == 4 { return ("即将上线 · 待放库存", "info") }
+        if product.state == 6 { return ("还有机会 · 点开查看放库存时间", "warn") }
+        if product.state == 5 { return ("已抢完 · 等待下一波", "warn") }
+        return ("状态 \(product.state)", "idle")
     }
 }
 

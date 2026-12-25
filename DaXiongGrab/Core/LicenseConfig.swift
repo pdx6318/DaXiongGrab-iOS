@@ -59,13 +59,13 @@ enum LicenseConfig {
     }
 
     static var customURL: String {
-        get { UserDefaults.standard.string(forKey: cfgCustomURLKey) ?? "" }
-        set { UserDefaults.standard.set(resolveCustomURL(newValue), forKey: cfgCustomURLKey) }
+        get { DXShared.defaults.string(forKey: cfgCustomURLKey) ?? "" }
+        set { DXShared.defaults.set(resolveCustomURL(newValue), forKey: cfgCustomURLKey) }
     }
 
     static var lastGood: String {
-        get { UserDefaults.standard.string(forKey: cfgLastGoodKey) ?? "" }
-        set { UserDefaults.standard.set(newValue, forKey: cfgLastGoodKey) }
+        get { DXShared.defaults.string(forKey: cfgLastGoodKey) ?? "" }
+        set { DXShared.defaults.set(newValue, forKey: cfgLastGoodKey) }
     }
 
     static func resolveCustomURL(_ input: String) -> String {
@@ -167,7 +167,8 @@ enum LicenseDeviceInfo {
         defer { lock.unlock() }
         if let c = cached { return c }
         let sid = stableId()
-        let bundle = Bundle.main.bundleIdentifier ?? "com.qianggou.zhushou.ios"
+        // 固定用主 App 的 Bundle ID：VPN 隧道扩展进程里 Bundle.main.bundleIdentifier 是扩展 ID，必须与主 App 算出同一设备码
+        let bundle = DXShared.mainBundleID
         let hash = LicenseCrypto.sha256Bytes(Array("DXDEV1|\(sid)|\(bundle)".utf8))
         let c = LicenseCrypto.base32(hash, chars: 8)
         cached = c
@@ -176,7 +177,8 @@ enum LicenseDeviceInfo {
 
     private static func stableId() -> String {
         if let k = keychainRead(), !k.isEmpty { return k }
-        let ud = UserDefaults.standard
+        DXShared.migrateIfNeeded()
+        let ud = DXShared.defaults
         if let fallback = ud.string(forKey: LicenseConfig.deviceFallbackKey), !fallback.isEmpty {
             keychainWrite(fallback)
             return fallback

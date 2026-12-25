@@ -1,4 +1,5 @@
 import SwiftUI
+import NetworkExtension
 import UIKit
 
 /// 「设置」标签页：关键词提醒（多关键词 + 每半小时检测 + 本地通知 + PushPlus 推送）
@@ -765,8 +766,7 @@ struct KeywordAlertView: View {
 
     private var orderCheckCard: some View {
         let on = slStore.orderCheckEnabled
-        let now = store.nowServerMs
-        let nextAt = SLConfig.nextOrderCheckAt(nowMs: now)
+        let nextAt = SLConfig.nextOrderCheckAt(nowMs: DXClock.nowServerMs())
         return VStack(alignment: .leading, spacing: 10) {
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { orderCheckExpanded.toggle() }
@@ -821,10 +821,12 @@ struct KeywordAlertView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 if on {
-                    Text("下次巡检：\(SLConfig.clock(nextAt)) · 还有 \(SLConfig.countdown(nextAt - now))")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.state("info"))
-                        .monospacedDigit()
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Text("下次巡检：\(SLConfig.clock(nextAt)) · 还有 \(SLConfig.countdown(nextAt - DXClock.nowServerMs()))")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.state("info"))
+                            .monospacedDigit()
+                    }
                 } else {
                     Text("自动巡检已关闭，需要时可点下方「立即巡检」手动检查一次。")
                         .font(.caption)
@@ -917,6 +919,7 @@ struct KeywordAlertView: View {
     private var keepAliveCard: some View {
         TimelineView(.periodic(from: .now, by: 2)) { _ in
             let ka = DXKeepAlive.shared
+            let vpn = DXVPNTunnelManager.shared
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Button {
@@ -968,7 +971,35 @@ struct KeywordAlertView: View {
                                     set: { DXKeepAlive.shared.setLocationEnabled($0) }
                                  ),
                                  toggleLabel: "后台定位保活开关")
-                    Text("不使用 VPN。音频 / 定位二选一，开启一个会关闭另一个，均关闭则不做保活。上划彻底关闭 App 后系统会终止进程，靠提醒点击补抢。")
+                    keepAliveRow(icon: "lock.shield.fill",
+                                 title: "VPN 隧道定时任务",
+                                 state: vpn.busy ? "正在处理…" : (store.vpnTunnelEnabled ? vpn.statusText : "已关闭"),
+                                 ok: store.vpnTunnelEnabled && vpn.status == .connected,
+                                 toggle: Binding(
+                                    get: { store.vpnTunnelEnabled },
+                                    set: { newValue in
+                                        Task { await DXVPNTunnelManager.shared.setEnabled(newValue) }
+                                    }
+                                 ),
+                                 toggleLabel: "VPN 隧道定时任务开关")
+                    if store.vpnTunnelEnabled {
+                        if !vpn.isExtensionEmbedded {
+                            vpnHint("⚠ 当前安装包未包含隧道扩展，请使用完整版本安装包。")
+                        } else if !DXShared.isAppGroupAvailable {
+                            vpnHint("⚠ 当前签名未包含 App Group 共享权限，隧道无法读取账号与任务（需签名带 group.com.qianggou.zhushou.ios）。")
+                        } else if vpn.status != .connected && !vpn.busy {
+                            vpnHint("隧道未连接：请确认系统「设置 → VPN」中已允许「抢购助手定时任务隧道」，或在支持 Network Extension 的签名下重新开启。")
+                        } else {
+                            vpnHint("VPN 隧道已开启：由系统扩展进程接管全部定时任务，上划关闭主 App 后仍会准点执行；音频 / 定位保活会自动停用。")
+                        }
+                    }
+                    if !vpn.lastError.isEmpty {
+                        Text(vpn.lastError)
+                            .font(.caption2)
+                            .foregroundStyle(AppTheme.state("error"))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text("音频 / 定位二选一，开启一个会关闭另一个；VPN 隧道开启后由扩展接管定时，不依赖音频 / 定位保活。关闭全部保活后上划彻底关闭 App 会被系统终止进程，仅靠提醒点击补抢。")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textHint)
                         .fixedSize(horizontal: false, vertical: true)
@@ -988,7 +1019,17 @@ struct KeywordAlertView: View {
                 }
             }
             .dxCard()
+            .onAppear {
+                Task { await DXVPNTunnelManager.shared.syncFromPreferences() }
+            }
         }
+    }
+
+    private func vpnHint(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2)
+            .foregroundStyle(AppTheme.state("info"))
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func keepAliveRow(icon: String, title: String, state: String, ok: Bool,
@@ -1041,15 +1082,18 @@ struct KeywordAlertView: View {
                 .font(.caption)
                 .foregroundStyle(AppTheme.textSecondary)
         } else {
-            let left = alerts.nextCheckAt - store.nowServerMs
-            if alerts.nextCheckAt > 0 && left > 0 {
-                Text("下次检测：\(DXConfig.formatDateTime(alerts.nextCheckAt)) · 还有 \(DXConfig.countdown(left))")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.state("info"))
-            } else {
-                Text("等待开始检测…")
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
+            let nextAt = alerts.nextCheckAt
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let left = nextAt - DXClock.nowServerMs()
+                if nextAt > 0 && left > 0 {
+                    Text("下次检测：\(DXConfig.formatDateTime(nextAt)) · 还有 \(DXConfig.countdown(left))")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("info"))
+                } else {
+                    Text("等待开始检测…")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                }
             }
         }
     }

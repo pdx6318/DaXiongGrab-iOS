@@ -152,9 +152,16 @@ struct ContentView: View {
     }
 
     private var statusCard: some View {
+        // 倒计时放进 TimelineView，避免每 0.5 秒重算整个大熊首页 body
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            statusCardContent(now: DXClock.nowServerMs())
+        }
+    }
+
+    private func statusCardContent(now: Int64) -> some View {
         let running = scheduler.runningAccountIDs.count
         let waiting = scheduler.waitingJobCount
-        let next = store.jobs.map { $0.targetServerAt }.filter { $0 > store.nowServerMs }.min()
+        let next = store.jobs.map { $0.targetServerAt }.filter { $0 > now }.min()
         let title: String = {
             if running > 0 && waiting > 0 { return "抢购中 \(running) 个 · 定时等待 \(waiting) 个" }
             if running > 0 { return "抢购任务进行中（\(running) 个账号）" }
@@ -162,8 +169,8 @@ struct ContentView: View {
             return "空闲中"
         }()
         let subtitle: String = {
-            if let next = next, next > store.nowServerMs {
-                return "下一次启动：\(DXConfig.formatClock(next)) · 还有 \(DXConfig.countdown(next - store.nowServerMs))"
+            if let next = next, next > now {
+                return "下一次启动：\(DXConfig.formatClock(next)) · 还有 \(DXConfig.countdown(next - now))"
             }
             if running > 0 { return "5 并发持续请求，抢购时长固定 8 秒" }
             return "填写商品 ID，登录获取 Cookie 后即可开始"
@@ -239,7 +246,7 @@ struct ContentView: View {
     }
 
     private var accountsSummary: (scheduled: Int, idle: Int, nextAt: Int64?) {
-        let now = store.nowServerMs
+        let now = DXClock.nowServerMs()
         let logged = store.accounts.filter { $0.hasSession }
         var scheduled = 0
         for acc in logged {

@@ -94,6 +94,23 @@ final class DXScheduler {
     private func restoreJobs() {
         let now = DXClock.shared.nowServerMs()
         let allJobs = DXStore.shared.jobs.sorted { $0.targetServerAt < $1.targetServerAt }
+        if DXTunnelMode.isTakeover {
+            // VPN 隧道接管期间：主 App 只登记等待集合供界面显示，真正的等待与抢购由隧道扩展进程执行
+            for job in allJobs {
+                guard let account = DXStore.shared.account(job.accountID) else {
+                    DXStore.shared.removeJob(job)
+                    continue
+                }
+                if !runningAccountIDs.contains(job.accountID), account.state != .running {
+                    var a = account
+                    a.state = .scheduled
+                    a.targetServerAt = job.targetServerAt
+                    DXStore.shared.updateAccount(a)
+                }
+                waitingJobIDs.insert(job.id)
+            }
+            return
+        }
         for job in allJobs {
             guard var account = DXStore.shared.account(job.accountID) else {
                 DXStore.shared.removeJob(job)
@@ -482,6 +499,11 @@ final class DXScheduler {
     private func startWaitTask(_ job: ScheduledJob) {
         waitTasks[job.id]?.cancel()
         waitingJobIDs.insert(job.id)
+        // 隧道接管期间不在主 App 进程内重复等待（扩展进程会执行同一条定时）
+        if DXTunnelMode.isTakeover {
+            waitTasks.removeValue(forKey: job.id)
+            return
+        }
         waitTasks[job.id] = Task { [weak self] in
             await self?.waitForJob(job)
         }
@@ -725,6 +747,14 @@ final class DXScheduler {
     }
 
     func syncKeepAlive() {
+        if DXTunnelMode.isTakeover {
+            // 隧道接管：由 VPN 扩展常驻执行，主 App 不再需要音频 / 定位 / 后台刷新保活
+            if keepAliveActive {
+                DXKeepAlive.shared.stop()
+                keepAliveActive = false
+            }
+            return
+        }
         // 保活始终跟随「有定时任务 / 正在抢购 / 关键词提醒开启且有关键词」，
         // 不依赖历史版本保存的开关值，避免旧数据把它关掉；关键词提醒要每半小时后台检测，也需要保活。
         DXStore.shared.keepAliveEnabled = true
@@ -749,7 +779,58 @@ final class DXScheduler {
 
     /// 进后台 / 回前台时补一次保活确认，并把状态写进日志便于排查
     func ensureKeepAliveRunning() {
-        guard keepAliveActive else { return }
+        guard keepAliveActive, !DXTunnelMode.isTakeover else { return }
         DXKeepAlive.shared.ensureRunning()
+    }
+
+    // MARK: - 隧道接管 / 扩展进程同步
+
+    /// 隧道接管状态变化（主 App）：重新登记本地等待任务；接管时只登记不创建等待 Task，解除接管后恢复本地定时
+    func tunnelModeChanged() {
+        for (_, task) in waitTasks { task.cancel() }
+        waitTasks.removeAll()
+        waitingJobIDs.removeAll()
+        bootstrapped = false
+        bootstrap()
+    }
+
+    /// 扩展进程 / 主 App 每秒调用：把共享状态里的定时任务与当前等待 Task 对齐（新增 / 取消 / 补抢 / 过点清理）
+    func reconcileWithStore() {
+        let store = DXStore.shared
+        let jobs = store.jobs
+        let ids = Set(jobs.map { $0.id })
+        if DXTunnelMode.isTakeover {
+            // 主 App 接管期间：只同步等待集合供界面显示计数，不创建本地等待任务
+            for (_, task) in waitTasks { task.cancel() }
+            waitTasks.removeAll()
+            if waitingJobIDs != ids { waitingJobIDs = ids }
+            return
+        }
+        for (id, task) in waitTasks where !ids.contains(id) {
+            task.cancel()
+            waitTasks.removeValue(forKey: id)
+            waitingJobIDs.remove(id)
+        }
+        for id in waitingJobIDs where !ids.contains(id) {
+            waitingJobIDs.remove(id)
+        }
+        let now = DXClock.shared.nowServerMs()
+        for job in jobs where waitTasks[job.id] == nil {
+            if job.targetServerAt >= now - DXConfig.lateGraceMs {
+                startWaitTask(job)
+            } else if now <= job.startServerAt + DXConfig.catchUpWindowMs {
+                _ = tryCatchUp(job, reason: "隧道同步补抢")
+            } else {
+                cancelJob(job, silent: true)
+                if var a = store.account(job.accountID), store.jobs(for: job.accountID).isEmpty {
+                    a.state = .stopped
+                    a.targetServerAt = 0
+                    a.statusNote = "未执行：应用与隧道均未运行"
+                    store.updateAccount(a)
+                }
+                store.log(store.account(job.accountID).map { store.displayName($0) } ?? "账号",
+                          "定时 \(DXConfig.formatClock(job.targetServerAt)) 未能启动（已过宽限），已复位")
+            }
+        }
     }
 }

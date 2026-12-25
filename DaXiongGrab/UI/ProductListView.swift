@@ -128,11 +128,13 @@ struct ProductListView: View {
                             .padding(.top, 40)
                     } else {
                         ForEach(items) { product in
-                            ProductRow(product: product,
-                                       nowServerMs: store.nowServerMs,
-                                       scheduledText: scheduledText(for: product),
-                                       onRun: { act(.runNow, on: product) },
-                                       onSchedule: { act(.schedule, on: product) })
+                            // 每行独立 1 秒节拍：倒计时只重算该行，不带动整张列表随全局时钟刷新
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                ProductRow(product: product,
+                                           scheduledText: scheduledText(for: product),
+                                           onRun: { act(.runNow, on: product) },
+                                           onSchedule: { act(.schedule, on: product) })
+                            }
                         }
                         if loadingMore {
                             ProgressView("加载中…").padding()
@@ -309,7 +311,7 @@ struct ProductListView: View {
         let kw = trimmedQuery
         let currentFilter = filter
         let nextPage = reset ? 1 : page + 1
-        let now = store.nowServerMs
+        let now = DXClock.nowServerMs()
         do {
             if currentFilter == .all {
                 // 「全部」= 进行中 + 即将开始合并去重（站点 status=0 的默认列表并不完整）
@@ -451,7 +453,7 @@ struct ProductListView: View {
             showToast("该商品缺少开抢时间，请直接点「抢购」")
             return false
         }
-        guard product.startAtMs > store.nowServerMs + 500 else {
+        guard product.startAtMs > DXClock.nowServerMs() + 500 else {
             showToast("该商品已开抢或即将开始，请直接点「抢购」")
             return false
         }
@@ -526,7 +528,6 @@ struct ProductListView: View {
 
 private struct ProductRow: View {
     let product: Product
-    let nowServerMs: Int64
     let scheduledText: String?
     let onRun: () -> Void
     let onSchedule: () -> Void
@@ -540,7 +541,7 @@ private struct ProductRow: View {
         return "库存待更新"
     }
 
-    private var startText: String {
+    private func startText(nowServerMs: Int64) -> String {
         if product.startAtMs <= 0 { return "开抢时间待定" }
         let left = product.startAtMs - nowServerMs
         let day = DXConfig.formatProductStart(product.startAtMs)
@@ -554,7 +555,8 @@ private struct ProductRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 9) {
+        let nowServerMs = DXClock.nowServerMs()
+        return HStack(alignment: .top, spacing: 9) {
             RemoteImageView(url: product.imageURL)
                 .frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -581,7 +583,7 @@ private struct ProductRow: View {
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textHint)
                 }
-                Text(startText)
+                Text(startText(nowServerMs: nowServerMs))
                     .font(.caption)
                     .foregroundStyle(product.startAtMs > 0 && product.startAtMs > nowServerMs ? AppTheme.state("info") : AppTheme.textSecondary)
                     .lineLimit(1)

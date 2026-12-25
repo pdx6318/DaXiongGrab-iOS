@@ -67,13 +67,17 @@ struct SLSearchView: View {
                         if !tHits.isEmpty {
                             sectionHeader("试用申请", count: tHits.count, color: "info")
                             ForEach(tHits) { hit in
-                                trialHitRow(hit.product)
+                                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                    trialHitRow(hit.product)
+                                }
                             }
                         }
                         if !zHits.isEmpty {
                             sectionHeader("0元抢购", count: zHits.count, color: "success")
                             ForEach(zHits) { hit in
-                                zeroHitRow(hit.product)
+                                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                    zeroHitRow(hit.product)
+                                }
                             }
                         }
                     }
@@ -222,7 +226,7 @@ struct SLSearchView: View {
 
     @ViewBuilder
     private func trialHitRow(_ p: SLTrialProduct) -> some View {
-        let now = store.nowServerMs
+        let now = DXClock.nowServerMs()
         let job = store.trialJob(p.id)
         let busy = busyTrialIDs.contains(p.id)
         VStack(alignment: .leading, spacing: 6) {
@@ -337,7 +341,7 @@ struct SLSearchView: View {
 
     @ViewBuilder
     private func zeroHitRow(_ p: SLZeroProduct) -> some View {
-        let now = store.nowServerMs
+        let now = DXClock.nowServerMs()
         let task = store.grabTask(p.id)
         let nextAt = store.nextAt(of: p.id, now: now)
         let running = scheduler.runningActivityIDs.contains(p.id)

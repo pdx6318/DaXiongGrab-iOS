@@ -108,6 +108,13 @@ final class LicenseManager {
                              offline: r.offline, freeAccess: false, message: "")
     }
 
+    /// 仅按本地共享授权记录刷新状态（不联网；隧道扩展每秒校验用）
+    @discardableResult
+    func refreshLocalStatus() -> LicenseStatus {
+        status = Self.evaluateStatus()
+        return status
+    }
+
     /// 是否到了 30 分钟例行复验时间（基于单调时钟；进程刚启动视为到期，立即校验一次）
     func isPeriodicCheckDue() -> Bool {
         let now = LicenseServerClock.uptimeMs()
