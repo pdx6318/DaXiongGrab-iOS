@@ -41,9 +41,4 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         completionHandler()
     }
 
-    override func wakeup() {
-        Task { @MainActor in
-            TunnelRuntime.shared.reconcileNow()
-        }
-    }
 }
