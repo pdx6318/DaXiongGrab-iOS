@@ -230,6 +230,8 @@
 				A10000000000000000000042 /* SharedLogHub.swift */,
 				A10000000000000000000043 /* DXVPNTunnelManager.swift */,
 				A10000000000000000000044 /* DXSyncCoordinator.swift */,
+				A10000000000000000000049 /* DXNotifyDedupe.swift */,
+				A1000000000000000000004A /* DXLocalNotifier.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -240,8 +242,6 @@
 				A1000000000000000000000D /* AppTheme.swift */,
 				A10000000000000000000046 /* RemoteImageLoader.swift */,
 				A10000000000000000000048 /* DXSectionReorder.swift */,
-				A10000000000000000000049 /* DXNotifyDedupe.swift */,
-				A1000000000000000000004A /* DXLocalNotifier.swift */,
 				A10000000000000000000012 /* ContentView.swift */,
 				A1000000000000000000000E /* AccountCardView.swift */,
 				A1000000000000000000000F /* LoginSheet.swift */,
