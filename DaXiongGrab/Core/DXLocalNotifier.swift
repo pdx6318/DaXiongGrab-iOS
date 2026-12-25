@@ -64,7 +64,7 @@ enum DXLocalNotifier {
     static func postVPNDisabled() {
         _ = post(
             title: "VPN 通道已关闭",
-            body: "后台定时任务已停止，请重新开启 VPN 通道，或改用音频 / 定位保活，避免错过开抢。",
+            body: "后台定时任务已停止，点此直达后台保活开关重新开启 VPN 通道，或改用音频 / 定位保活，避免错过开抢。",
             identifier: "dx_vpn_disabled",
             dedupeKey: "vpn-disabled",
             dedupeWindow: 180,

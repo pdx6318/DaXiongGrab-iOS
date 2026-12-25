@@ -25,6 +25,7 @@ struct KeywordAlertView: View {
     @State private var orderChecking = false
     @State private var vpnDisabledAlert = false
     @State private var highlightKeepAlive = false
+    @Bindable private var deepLink = DXDeepLinkRouter.shared
 
     private static let sectionIDs = [
         "intro", "keywords", "auto", "status", "keepAlive",
@@ -82,20 +83,11 @@ struct KeywordAlertView: View {
                     .padding()
                 }
                 .background(AppTheme.bg)
-                .onReceive(NotificationCenter.default.publisher(for: .dxOpenKeepAlive)) { _ in
-                    // 从「VPN 通道已关闭」通知进入：展开并滚动到后台保活（三选一）开关，短暂高亮
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        keepAliveExpanded = true
-                        highlightKeepAlive = true
-                    }
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 250_000_000)
-                        withAnimation(.easeInOut(duration: 0.3)) {
-                            proxy.scrollTo("keepAlive", anchor: .top)
-                        }
-                        try? await Task.sleep(nanoseconds: 2_400_000_000)
-                        withAnimation { highlightKeepAlive = false }
-                    }
+                .onAppear {
+                    focusKeepAliveDeepLink(proxy: proxy)
+                }
+                .onChange(of: deepLink.keepAliveToken) { _, _ in
+                    focusKeepAliveDeepLink(proxy: proxy)
                 }
             }
             .navigationTitle("关键词提醒 · 推送设置")
@@ -106,6 +98,7 @@ struct KeywordAlertView: View {
                 }
                 Task { await DXVPNTunnelManager.shared.syncFromPreferences() }
             }
+
             .onReceive(NotificationCenter.default.publisher(for: DXVPNTunnelManager.vpnDisabledAlertNotification)) { _ in
                 vpnDisabledAlert = true
             }
@@ -114,6 +107,29 @@ struct KeywordAlertView: View {
             } message: {
                 Text("后台定时任务已停止。请重新开启 VPN 通道，或切换为音频 / 定位保活，避免错过开抢。")
             }
+        }
+    }
+
+    /// 从「VPN 通道已关闭」通知进入：展开、高亮并等待设置页真正显示后再滚动到「后台保活（三选一）」开关
+    @MainActor
+    private func focusKeepAliveDeepLink(proxy: ScrollViewProxy) {
+        guard deepLink.takeKeepAliveFocus() else { return }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            keepAliveExpanded = true
+            highlightKeepAlive = true
+        }
+        Task { @MainActor in
+            // 等待根标签页切换到「设置」并完成展开布局后再定位，随后再补一次滚动确保停在开关处
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            withAnimation(.easeInOut(duration: 0.3)) {
+                proxy.scrollTo("keepAlive", anchor: .top)
+            }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            withAnimation(.easeInOut(duration: 0.25)) {
+                proxy.scrollTo("keepAlive", anchor: .top)
+            }
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            withAnimation { highlightKeepAlive = false }
         }
     }
 

@@ -1,5 +1,8 @@
 @preconcurrency import Foundation
 @preconcurrency import UserNotifications
+#if !TUNNEL_EXTENSION
+import Observation
+#endif
 
 extension Notification.Name {
     static let dxOpenTaskCenter = Notification.Name("dxOpenTaskCenter")
@@ -18,6 +21,39 @@ struct DXResultNotice: Identifiable {
     let body: String
     let isSuccess: Bool
 }
+
+#if !TUNNEL_EXTENSION
+/// 通知点击深链路由：点击通知时 App 可能刚冷启动或设置页尚未创建，
+/// 先把「切到设置 + 定位保活开关」的意图暂存，再由根标签页 / 设置页各自消费，避免通知事件 Lost。
+@MainActor
+@Observable
+final class DXDeepLinkRouter {
+    static let shared = DXDeepLinkRouter()
+    private(set) var keepAliveToken: Int = 0
+    private var keepAliveTabPending = false
+    private var keepAliveFocusPending = false
+
+    func requestKeepAlive() {
+        keepAliveToken &+= 1
+        keepAliveTabPending = true
+        keepAliveFocusPending = true
+    }
+
+    /// 根标签页消费一次：是否切换到「设置」标签
+    func takeKeepAliveTab() -> Bool {
+        guard keepAliveTabPending else { return false }
+        keepAliveTabPending = false
+        return true
+    }
+
+    /// 设置页消费一次：是否展开、高亮并滚动到「后台保活（三选一）」
+    func takeKeepAliveFocus() -> Bool {
+        guard keepAliveFocusPending else { return false }
+        keepAliveFocusPending = false
+        return true
+    }
+}
+#endif
 
 /// 本地通知：定时兜底提醒（即使进程被系统杀掉也能到点提醒）+ 抢购结果通知 + 关键词提醒。
 /// 所有通知都附带打包进来的小熊图标作为附件（`dx_notify_icon.png`），
@@ -246,7 +282,14 @@ final class DXNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
             NotificationCenter.default.post(name: .dxOpenAlerts, object: nil)
         } else if kind == "vpn_disabled" {
             // 点击「VPN 通道已关闭」通知：打开 App 后直达后台保活（三选一）开关
+            // 通过深链路由暂存意图，兼容冷启动 / 设置页尚未创建的情况
+            #if TUNNEL_EXTENSION
             NotificationCenter.default.post(name: .dxOpenKeepAlive, object: nil)
+            #else
+            Task { @MainActor in
+                DXDeepLinkRouter.shared.requestKeepAlive()
+            }
+            #endif
         } else if kind == "backup" {
             // 定时提醒通知：App 被上划关闭时进程已终止，点通知拉起 App 后立即补抢（开抢后 30 秒内有效）
             if let id = (info["accountID"] as? String).flatMap({ UUID(uuidString: $0) }) {

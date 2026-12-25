@@ -431,6 +431,7 @@ struct ContentView: View {
 /// 底部标签：抢购（大熊模块） + 石榴抢购（独立模块） + 设置（关键词提醒 / PushPlus，两模块共用）
 struct RootTabView: View {
     @State private var selectedTab = 0
+    @Bindable private var deepLink = DXDeepLinkRouter.shared
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -448,12 +449,21 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: .dxOpenAlerts)) { _ in
             selectedTab = 2
         }
-        .onReceive(NotificationCenter.default.publisher(for: .dxOpenKeepAlive)) { _ in
-            selectedTab = 2
-        }
         .onReceive(NotificationCenter.default.publisher(for: .slSelectTab)) { _ in
             selectedTab = 1
         }
+        .onChange(of: deepLink.keepAliveToken) { _, _ in
+            consumeKeepAliveDeepLink()
+        }
+        .onAppear {
+            consumeKeepAliveDeepLink()
+        }
+    }
+
+    @MainActor
+    private func consumeKeepAliveDeepLink() {
+        guard deepLink.takeKeepAliveTab() else { return }
+        selectedTab = 2
     }
 }
 
