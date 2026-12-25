@@ -111,7 +111,7 @@ struct SLTrialProduct: Codable, Identifiable, Equatable {
 }
 
 /// 商品详情（/api/Activity/activityView，含 count_down 距下一波放库存秒数）
-struct SLActivityDetail: Equatable {
+struct SLActivityDetail: Equatable, Sendable {
     var ok: Bool = false
     var message: String = ""
     var activityId: Int64 = 0

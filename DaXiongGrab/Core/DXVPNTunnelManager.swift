@@ -171,7 +171,7 @@ final class DXVPNTunnelManager {
             DXStore.shared.vpnTunnelEnabled = true
             DXStore.shared.save()
             do {
-                let m = try await findOrCreateManager()
+                var m = try await findOrCreateManager()
                 // 扩展只在 startTunnel 时读取配置：运行中改配置需先停止再启动
                 let st = m.connection.status
                 if st == .connected || st == .connecting || st == .reasserting {
@@ -179,23 +179,41 @@ final class DXVPNTunnelManager {
                     m.connection.stopVPNTunnel()
                     try? await Task.sleep(nanoseconds: 1_200_000_000)
                 }
-                let proto = NETunnelProviderProtocol()
-                proto.providerBundleIdentifier = tunnelBundleID
-                proto.serverAddress = "127.0.0.1"
-                proto.providerConfiguration = ["role": "keepalive", "mode": "timedTasks", "version": 2]
-                proto.disconnectOnSleep = false
-                m.protocolConfiguration = proto
-                m.localizedDescription = "抢购助手定时任务隧道"
-                m.isEnabled = true
-                m.isOnDemandEnabled = false
-                m.onDemandRules = nil
-                try await m.saveToPreferences()
-                try await m.loadFromPreferences()
+                try await prepareTunnelManager(m)
                 manager = m
                 status = m.connection.status
-                try m.connection.startVPNTunnel()
-                DXStore.shared.logSystem("隧道", "已开启 VPN 通道：定时任务由后台扩展接管，上划关闭主 App 后仍会继续运行")
-                diagnoseIfNeeded(mgr: m)
+                var outcome = await startTunnelAndWait(m)
+
+                // 开启不成功（系统未建立隧道 / 被其他 VPN 抢占）→ 自动重试一次
+                if outcome == .failed && DXStore.shared.vpnTunnelEnabled {
+                    DXStore.shared.logSystem("隧道", "VPN 通道首次启动未成功，正在自动重试一次…")
+                    m.connection.stopVPNTunnel()
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    do {
+                        m = try await findOrCreateManager()
+                        try await prepareTunnelManager(m)
+                        manager = m
+                        status = m.connection.status
+                        outcome = await startTunnelAndWait(m)
+                    } catch {
+                        outcome = .failed
+                    }
+                }
+
+                switch outcome {
+                case .connected:
+                    DXStore.shared.logSystem("隧道", "已开启 VPN 通道：定时任务由后台扩展接管，上划关闭主 App 后仍会继续运行")
+                    diagnoseIfNeeded(mgr: m)
+                case .connecting:
+                    DXStore.shared.logSystem("隧道", "VPN 通道正在连接，稍后由后台扩展接管定时任务")
+                    diagnoseIfNeeded(mgr: m)
+                case .failed:
+                    lastError = "VPN 通道未能启动：请关闭其他 VPN（iOS 同时只允许一条），或确认已允许 VPN 权限后重试。"
+                    DXStore.shared.vpnTunnelEnabled = false
+                    DXStore.shared.save()
+                    DXStore.shared.logSystem("隧道", "⚠ VPN 通道首次启动失败，自动重试一次仍未成功；请关闭其他 VPN 或检查 VPN 权限")
+                    status = .disconnected
+                }
                 pollStatusBriefly()
             } catch {
                 lastError = "无法开启 VPN 通道，请确认已允许 VPN 权限后重试。"
@@ -222,6 +240,67 @@ final class DXVPNTunnelManager {
         await applyTunnelMode()
     }
 
+    private enum TunnelStartOutcome: Equatable {
+        case connected
+        case connecting
+        case failed
+    }
+
+    /// 写入 Tunnel Provider 配置并保存 / 重新加载（扩展只在 startTunnel 时读取）
+    private func prepareTunnelManager(_ m: NETunnelProviderManager) async throws {
+        let proto = NETunnelProviderProtocol()
+        proto.providerBundleIdentifier = tunnelBundleID
+        proto.serverAddress = "127.0.0.1"
+        proto.providerConfiguration = ["role": "keepalive", "mode": "timedTasks", "version": 2]
+        proto.disconnectOnSleep = false
+        m.protocolConfiguration = proto
+        m.localizedDescription = "抢购助手定时任务隧道"
+        m.isEnabled = true
+        m.isOnDemandEnabled = false
+        m.onDemandRules = nil
+        try await m.saveToPreferences()
+        try await m.loadFromPreferences()
+    }
+
+    /// 启动隧道并等待结果：快速断开 / 抛错视为失败（交由外层重试一次），超时仍在连接中视为启动中
+    private func startTunnelAndWait(_ m: NETunnelProviderManager, timeout: TimeInterval = 3.5) async -> TunnelStartOutcome {
+        do {
+            try m.connection.startVPNTunnel()
+        } catch {
+            status = m.connection.status
+            return .failed
+        }
+        status = m.connection.status
+        let deadline = Date().addingTimeInterval(timeout)
+        var disconnectedTicks = 0
+        while Date() < deadline {
+            if Task.isCancelled || !DXStore.shared.vpnTunnelEnabled { return .failed }
+            let st = m.connection.status
+            status = st
+            switch st {
+            case .connected:
+                hadConnected = true
+                return .connected
+            case .disconnected, .invalid:
+                disconnectedTicks += 1
+                // startVPNTunnel 之后通常先进入 connecting；连续约 0.9 秒仍断开才判定启动失败
+                if disconnectedTicks >= 3 { return .failed }
+            case .connecting, .reasserting, .disconnecting:
+                disconnectedTicks = 0
+            @unknown default:
+                disconnectedTicks = 0
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        status = m.connection.status
+        if status == .connected {
+            hadConnected = true
+            return .connected
+        }
+        if status == .connecting || status == .reasserting { return .connecting }
+        return .failed
+    }
+
     /// 启动 4 秒后仍未连接 → 给用户可读的排查提示
     private func diagnoseIfNeeded(mgr: NETunnelProviderManager) {
         Task { @MainActor [weak self] in
@@ -229,6 +308,8 @@ final class DXVPNTunnelManager {
             guard let self = self, let current = self.manager, current === mgr else { return }
             self.refreshStatus()
             guard self.status != .connected else { return }
+            // 仍在连接中给系统更多时间，不误报失败
+            guard self.status == .disconnected || self.status == .invalid else { return }
             let msg = "VPN 通道未能启动：请关闭其他 VPN（iOS 同时只允许一条），或确认已允许 VPN 权限后重试。"
             self.lastError = msg
             DXStore.shared.logSystem("隧道", "⚠ " + msg)

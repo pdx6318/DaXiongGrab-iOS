@@ -236,6 +236,28 @@ final class SharedLog: @unchecked Sendable {
         }
     }
 
+    /// 仅移除符合条件的日志行（例如批量申请的「批量」日志），其余账号日志保留
+    func remove(_ channel: SharedLogChannel, where matches: (SharedLogEntry) -> Bool) {
+        ioQueue.sync {
+            ensureDirectory()
+            let url = fileURL(channel)
+            coordinatedWrite(to: url) { target in
+                guard let data = try? Data(contentsOf: target), !data.isEmpty,
+                      let text = String(data: data, encoding: .utf8) else { return }
+                var kept = ""
+                for rawLine in text.split(separator: "\n", omittingEmptySubsequences: true) {
+                    let line = String(rawLine)
+                    let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
+                    guard parts.count >= 3 else { continue }
+                    let entry = SharedLogEntry(stamp: String(parts[0]), account: String(parts[1]), text: String(parts[2]))
+                    if !matches(entry) { kept += line + "\n" }
+                }
+                try? Data(kept.utf8).write(to: target, options: .atomic)
+            }
+            setLocalStamp(channel, DXShared.fileStamp(url))
+        }
+    }
+
     func stamp(_ channel: SharedLogChannel) -> String {
         DXShared.fileStamp(fileURL(channel))
     }

@@ -184,6 +184,12 @@ final class SLStore {
         logs.removeAll()
     }
 
+    /// 只清空批量申请产生的日志行，保留各账号常规运行日志
+    func clearBatchLogs() {
+        SharedLog.shared.remove(.slRun) { $0.account == "批量" }
+        logs = loadLogLines()
+    }
+
     // MARK: - 账号
 
     func account(_ id: UUID) -> SLAccount? {
@@ -337,6 +343,15 @@ final class SLStore {
     }
 
     var newestCatalogID: Int64 { catalogIDs.first ?? 0 }
+
+    /// 用最新拉取的试用 + 0 元全部商品替换缓存（刷新缓存 / 一键申请时调用）
+    func replaceCatalogIDs(_ ids: [Int64]) {
+        let valid = Array(Set(ids.filter { $0 > 0 })).sorted(by: >)
+        guard !valid.isEmpty else { return }
+        catalogIDs = Array(valid.prefix(8000))
+        catalogUpdatedAt = DXClock.nowServerMs()
+        save()
+    }
 
     /// 设置「试用定时申请」的定时时间（精确到秒）；开启自定义时，把等待中的试用定时同步改到新的下一个时间点
     func setTrialApplyTime(custom: Bool, hour: Int, minute: Int, second: Int = 0) {
