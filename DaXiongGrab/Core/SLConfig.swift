@@ -236,8 +236,16 @@ enum SLConfig {
 
     // MARK: - 提示文案解析
 
-    /// 根据接口提示计算重试时间：默认下一个 00:01；「请X点再来」取下一个 X:01
-    static func resolveRetryAt(msg: String, now: Int64) -> Int64 {
+    static func trialTimeText(hour: Int, minute: Int) -> String {
+        String(format: "%02d:%02d", max(0, min(23, hour)), max(0, min(59, minute)))
+    }
+
+    /// 根据接口提示计算重试时间：默认下一个 00:01；「请X点再来」取下一个 X:01。
+    /// 用户在「试用定时申请」栏设置了固定时间点时，直接取下一个自定义 HH:mm。
+    static func resolveRetryAt(msg: String, now: Int64, customHour: Int? = nil, customMinute: Int? = nil) -> Int64 {
+        if let h = customHour, let m = customMinute {
+            return nextHourApplyAt(nowMs: now, hour: h, minute: m)
+        }
         var hour = parseRetryHour(msg)
         if hour < 0 { hour = 0 }
         return nextHourApplyAt(nowMs: now, hour: hour, minute: 1)

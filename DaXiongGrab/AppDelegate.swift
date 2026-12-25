@@ -11,6 +11,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         UNUserNotificationCenter.current().delegate = notificationDelegate
         // 注册后台刷新兜底（需在启动完成前注册）
         MainActor.assumeIsolated {
+            DXNotifications.shared.requestAuthorization()
             DXShared.migrateIfNeeded()
             DXBackgroundRefresh.shared.register()
             SharedLogHub.shared.start()

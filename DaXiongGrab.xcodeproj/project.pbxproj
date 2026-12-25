@@ -84,6 +84,10 @@
 		B20000000000000000000019 /* TunnelRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000050 /* TunnelRuntime.swift */; };
 		B2000000000000000000001A /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000051 /* PacketTunnelProvider.swift */; };
 		B2000000000000000000001B /* TunnelStubs.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000052 /* TunnelStubs.swift */; };
+		B10000000000000000000049 /* DXNotifyDedupe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000049 /* DXNotifyDedupe.swift */; };
+		B1000000000000000000004A /* DXLocalNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000004A /* DXLocalNotifier.swift */; };
+		B2000000000000000000001C /* DXNotifyDedupe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000049 /* DXNotifyDedupe.swift */; };
+		B2000000000000000000001D /* DXLocalNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000004A /* DXLocalNotifier.swift */; };
 		B20000000000000000000030 /* dx_notify_icon.png in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* dx_notify_icon.png */; };
 		B40000000000000000000001 /* DaXiongGrabTunnel.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000060 /* DaXiongGrabTunnel.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -142,6 +146,8 @@
 		A10000000000000000000045 /* DaXiongGrab.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DaXiongGrab.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000046 /* RemoteImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteImageLoader.swift; sourceTree = "<group>"; };
 		A10000000000000000000048 /* DXSectionReorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXSectionReorder.swift; sourceTree = "<group>"; };
+		A10000000000000000000049 /* DXNotifyDedupe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXNotifyDedupe.swift; sourceTree = "<group>"; };
+		A1000000000000000000004A /* DXLocalNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXLocalNotifier.swift; sourceTree = "<group>"; };
 		A10000000000000000000050 /* TunnelRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelRuntime.swift; sourceTree = "<group>"; };
 		A10000000000000000000051 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
 		A10000000000000000000052 /* TunnelStubs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelStubs.swift; sourceTree = "<group>"; };
@@ -234,6 +240,8 @@
 				A1000000000000000000000D /* AppTheme.swift */,
 				A10000000000000000000046 /* RemoteImageLoader.swift */,
 				A10000000000000000000048 /* DXSectionReorder.swift */,
+				A10000000000000000000049 /* DXNotifyDedupe.swift */,
+				A1000000000000000000004A /* DXLocalNotifier.swift */,
 				A10000000000000000000012 /* ContentView.swift */,
 				A1000000000000000000000E /* AccountCardView.swift */,
 				A1000000000000000000000F /* LoginSheet.swift */,
@@ -462,6 +470,8 @@
 				B10000000000000000000044 /* DXSyncCoordinator.swift in Sources */,
 				B10000000000000000000045 /* RemoteImageLoader.swift in Sources */,
 				B10000000000000000000047 /* DXSectionReorder.swift in Sources */,
+				B10000000000000000000049 /* DXNotifyDedupe.swift in Sources */,
+				B1000000000000000000004A /* DXLocalNotifier.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -496,6 +506,8 @@
 				B20000000000000000000019 /* TunnelRuntime.swift in Sources */,
 				B2000000000000000000001A /* PacketTunnelProvider.swift in Sources */,
 				B2000000000000000000001B /* TunnelStubs.swift in Sources */,
+				B2000000000000000000001C /* DXNotifyDedupe.swift in Sources */,
+				B2000000000000000000001D /* DXLocalNotifier.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

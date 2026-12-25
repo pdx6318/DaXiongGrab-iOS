@@ -50,6 +50,17 @@ final class SLScheduler {
         DXScheduler.shared.syncKeepAlive()
     }
 
+    /// 试用定时申请的下一次触发时刻：尊重用户在栏目右上角设置的固定时间，未设置时沿用接口提示
+    private func retryAt(msg: String, now: Int64) -> Int64 {
+        let st = SLStore.shared
+        return SLConfig.resolveRetryAt(
+            msg: msg,
+            now: now,
+            customHour: st.trialApplyCustom ? st.trialApplyHour : nil,
+            customMinute: st.trialApplyCustom ? st.trialApplyMinute : nil
+        )
+    }
+
     /// 授权失效（到期 / 停用 / 作废）时由授权闸门调用：停止全部 0 元抢购预约、试用定时与待提交订单巡检
     func cancelAllForLicenseLock() {
         let store = SLStore.shared
@@ -115,7 +126,7 @@ final class SLScheduler {
                     }
                 } else if let idx = store.trialJobs.firstIndex(where: { $0.activityId == job.activityId }) {
                     // 长时间错过：顺延到下一个站点要求的整点，避免在错误时段空跑
-                    let nt = SLConfig.resolveRetryAt(msg: job.lastMsg.isEmpty ? "请0点再来" : job.lastMsg, now: now)
+                    let nt = retryAt(msg: job.lastMsg.isEmpty ? "请0点再来" : job.lastMsg, now: now)
                     store.trialJobs[idx].targetAt = nt
                     store.save()
                     store.log("石榴", "⏰ 「\(job.displayTitle)」定时 \(SLConfig.fullDateTime(job.targetAt)) 因应用未运行错过，已顺延到 \(SLConfig.fullDateTime(nt))")
@@ -508,6 +519,10 @@ final class SLScheduler {
             let atServer = base + d.countDown * 1000
             if atServer > now - 1000 { return atServer + 1200 }
         }
+        let st = SLStore.shared
+        if st.trialApplyCustom {
+            return SLConfig.nextHourApplyAt(nowMs: now, hour: st.trialApplyHour, minute: st.trialApplyMinute)
+        }
         let hour = d.requiredApplyHour
         if hour >= 0 { return SLConfig.nextHourApplyAt(nowMs: now, hour: hour, minute: 1) }
         return 0
@@ -673,7 +688,7 @@ final class SLScheduler {
                     store.log(name, "✓ 「\(title)」申请成功\(r.successExtra)")
                 case .midnight:
                     scheduled += 1
-                    let targetAt = SLConfig.resolveRetryAt(msg: r.msg, now: DXClock.nowServerMs())
+                    let targetAt = retryAt(msg: r.msg, now: DXClock.nowServerMs())
                     store.log(name, "⏰ 「\(title)」提示需定时再来：\(r.msg) → 定时 \(SLConfig.fullDateTime(targetAt))")
                     let created = store.upsertTrialJob(accountID: aid, product: product, targetAt: targetAt, lastMsg: r.msg)
                     if created {
@@ -763,7 +778,7 @@ final class SLScheduler {
             case .midnight:
                 rescheduled += 1
                 keep.append(aid)
-                let nt = SLConfig.resolveRetryAt(msg: r.msg, now: DXClock.nowServerMs())
+                let nt = retryAt(msg: r.msg, now: DXClock.nowServerMs())
                 nextTarget = nt
                 nextMsg = r.msg
                 store.log(name, "⏰ 「\(title)」提示需定时再来：\(r.msg) → 定时 \(SLConfig.fullDateTime(nt))")
@@ -1004,7 +1019,7 @@ final class SLScheduler {
                     await self?.runTrialJob(activityId: job.activityId)
                 }
             } else {
-                let nt = SLConfig.resolveRetryAt(msg: job.lastMsg.isEmpty ? "请0点再来" : job.lastMsg, now: now)
+                let nt = retryAt(msg: job.lastMsg.isEmpty ? "请0点再来" : job.lastMsg, now: now)
                 if let idx = store.trialJobs.firstIndex(where: { $0.activityId == job.activityId }) {
                     store.trialJobs[idx].targetAt = nt
                     store.save()

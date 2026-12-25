@@ -276,18 +276,6 @@ final class DXVPNTunnelManager {
         DXStore.shared.logSystem("隧道", "⚠ VPN 通道已关闭，后台定时任务已停止，请重新开启或切换其他保活通道")
         NotificationCenter.default.post(name: Self.vpnDisabledAlertNotification, object: nil)
 
-        let content = UNMutableNotificationContent()
-        content.title = "VPN 通道已关闭"
-        content.body = "后台定时任务已停止，请重新开启 VPN 通道，或改用音频 / 定位保活，避免错过开抢。"
-        content.sound = .default
-        let request = UNNotificationRequest(
-            identifier: "dx_vpn_disabled_\(Int(now))",
-            content: content,
-            trigger: nil
-        )
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
-            UNUserNotificationCenter.current().add(request)
-        }
+        DXNotifications.shared.notifyVPNDisabled()
     }
 }

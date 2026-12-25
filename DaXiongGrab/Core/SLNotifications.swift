@@ -37,8 +37,8 @@ final class SLPendingRouter {
     }
 }
 
-/// 石榴模块本地通知：0元抢购成功（立即文字 + 补商品大图）、待提交订单带图提醒、定时申请结果。
-/// 所有通知都附带打包的 `dx_notify_icon.png`（已替换为新图标）。
+/// 石榴模块本地通知：0元抢购成功、待提交订单提醒、定时申请结果。
+/// 全部走 DXLocalNotifier：共享去重 + 单次投递（不再异步补图二次 add 造成重复横幅）。
 #if TUNNEL_EXTENSION
 @DXEngineActor
 #else
@@ -46,7 +46,6 @@ final class SLPendingRouter {
 #endif
 final class SLNotifications {
     static let shared = SLNotifications()
-    private let center = UNUserNotificationCenter.current()
 
     // MARK: - 0元抢购预约兜底提醒
 
@@ -66,13 +65,13 @@ final class SLNotifications {
         }
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
         let req = UNNotificationRequest(identifier: backupID(task.activityId), content: content, trigger: trigger)
-        center.add(req) { _ in
+        UNUserNotificationCenter.current().add(req) { _ in
             if let tmp = tmpIcon { try? FileManager.default.removeItem(at: tmp) }
         }
     }
 
     func cancelGrabBackup(activityId: Int64) {
-        center.removePendingNotificationRequests(withIdentifiers: [backupID(activityId)])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [backupID(activityId)])
     }
 
     // MARK: - 0元抢购成功
@@ -88,39 +87,17 @@ final class SLNotifications {
             "module": "sl", "kind": "sl_grab_success",
             "accountID": accountLocalID.uuidString, "orderId": orderId
         ]
-        let identifier = "sl-grab-\(UUID().uuidString)"
-
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        content.userInfo = info
-        content.interruptionLevel = .timeSensitive
-        content.threadIdentifier = "sl-grab"
-        var tmpIcon: URL?
-        if let (attachment, tmp) = makeBundledIconAttachment() {
-            content.attachments = [attachment]
-            tmpIcon = tmp
-        }
-        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { [weak self] error in
-            if let tmp = tmpIcon { try? FileManager.default.removeItem(at: tmp) }
-            if error != nil {
-                #if TUNNEL_EXTENSION
-                Task { @DXEngineActor in
-                    self?.center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
-                }
-                #else
-                Task { @MainActor in
-                    self?.center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
-                }
-                #endif
-            }
-        }
-        // 异步补商品大图（只更新内容，不阻塞立即提醒）
-        if !imgUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            attachImageAndUpdate(identifier: identifier, title: title, body: body, imgUrl: imgUrl,
-                                 userInfo: info, timeSensitive: true)
-        }
+        _ = DXLocalNotifier.post(
+            title: title,
+            body: body,
+            identifier: "sl-grab-\(accountLocalID.uuidString)-\(orderId.isEmpty ? abs(productTitle.hashValue) : abs(orderId.hashValue))",
+            dedupeKey: "sl-grab-success-\(accountLocalID.uuidString)-\(orderId)-\(productTitle)",
+            dedupeWindow: 180,
+            userInfo: info,
+            threadIdentifier: "sl-grab",
+            timeSensitive: true
+        )
+        _ = imgUrl
     }
 
     // MARK: - 待提交订单提醒
@@ -137,37 +114,16 @@ final class SLNotifications {
             "module": "sl", "kind": "sl_pending",
             "accountID": accountLocalID.uuidString, "orderId": String(order.id)
         ]
-        let identifier = "sl-pending-\(order.id)-\(UUID().uuidString.prefix(4))"
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        content.userInfo = info
-        content.interruptionLevel = .timeSensitive
-        content.threadIdentifier = "sl-pending"
-        var tmpIcon: URL?
-        if let (attachment, tmp) = makeBundledIconAttachment() {
-            content.attachments = [attachment]
-            tmpIcon = tmp
-        }
-        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { [weak self] error in
-            if let tmp = tmpIcon { try? FileManager.default.removeItem(at: tmp) }
-            if error != nil {
-                #if TUNNEL_EXTENSION
-                Task { @DXEngineActor in
-                    self?.center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
-                }
-                #else
-                Task { @MainActor in
-                    self?.center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
-                }
-                #endif
-            }
-        }
-        if !order.img.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            attachImageAndUpdate(identifier: identifier, title: title, body: body, imgUrl: order.img,
-                                 userInfo: info, timeSensitive: true)
-        }
+        _ = DXLocalNotifier.post(
+            title: title,
+            body: body,
+            identifier: "sl-pending-\(order.id)",
+            dedupeKey: "sl-pending-\(order.id)",
+            dedupeWindow: 300,
+            userInfo: info,
+            threadIdentifier: "sl-pending",
+            timeSensitive: true
+        )
     }
 
     // MARK: - 定时申请结果 / 普通文本
@@ -178,21 +134,16 @@ final class SLNotifications {
 
     func notifyText(title: String, body: String, kind: String = "sl_text") {
         guard !body.isEmpty else { return }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        content.userInfo = ["module": "sl", "kind": kind]
-        content.interruptionLevel = .timeSensitive
-        var tmpIcon: URL?
-        if let (attachment, tmp) = makeBundledIconAttachment() {
-            content.attachments = [attachment]
-            tmpIcon = tmp
-        }
-        let identifier = "sl-text-\(UUID().uuidString)"
-        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { _ in
-            if let tmp = tmpIcon { try? FileManager.default.removeItem(at: tmp) }
-        }
+        _ = DXLocalNotifier.post(
+            title: title,
+            body: body,
+            identifier: "sl-text-\(kind)-\(abs(body.hashValue))",
+            dedupeKey: "\(kind)-\(title)-\(body)",
+            dedupeWindow: 180,
+            userInfo: ["module": "sl", "kind": kind],
+            threadIdentifier: "sl-text",
+            timeSensitive: true
+        )
     }
 
     // MARK: - 附件
@@ -209,36 +160,6 @@ final class SLNotifications {
             try? FileManager.default.removeItem(at: tmp)
             return nil
         }
-    }
-
-    private func attachImageAndUpdate(identifier: String, title: String, body: String, imgUrl: String,
-                                      userInfo: [String: Any], timeSensitive: Bool) {
-        guard let url = SLConfig.imageURL(imgUrl) else { return }
-        var req = URLRequest(url: url)
-        req.setValue(SLConfig.referer, forHTTPHeaderField: "Referer")
-        req.setValue(SLConfig.origin, forHTTPHeaderField: "Origin")
-        req.setValue(SLConfig.userAgent, forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            guard let data = data, let image = UIImage(data: data),
-                  let jpg = image.jpegData(compressionQuality: 0.85) else { return }
-            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("sl_notify_\(UUID().uuidString).jpg")
-            try? jpg.write(to: tmp)
-            guard let attachment = try? UNNotificationAttachment(identifier: "img", url: tmp, options: nil) else {
-                try? FileManager.default.removeItem(at: tmp)
-                return
-            }
-            let updated = UNMutableNotificationContent()
-            updated.title = title
-            updated.body = body
-            updated.sound = .default
-            updated.userInfo = userInfo
-            updated.interruptionLevel = timeSensitive ? .timeSensitive : .active
-            updated.attachments = [attachment]
-            let request = UNNotificationRequest(identifier: identifier, content: updated, trigger: nil)
-            UNUserNotificationCenter.current().add(request) { _ in
-                try? FileManager.default.removeItem(at: tmp)
-            }
-        }.resume()
     }
 
     private func backupID(_ activityId: Int64) -> String { "sl-grab-backup-\(activityId)" }

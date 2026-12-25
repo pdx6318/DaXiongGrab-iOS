@@ -34,6 +34,7 @@ struct SLHomeView: View {
     @State private var nicknamesRefreshed = false
     @State private var showDisclaimer = false
     @State private var showOffsetSheet = false
+    @State private var showTrialTimeSheet = false
     @State private var showCancelSheet = false
     @State private var toast = ""
     @State private var toastTask: Task<Void, Never>?
@@ -85,6 +86,9 @@ struct SLHomeView: View {
             }
             .sheet(isPresented: $showOffsetSheet) {
                 SLGrabOffsetSheet()
+            }
+            .sheet(isPresented: $showTrialTimeSheet) {
+                SLTrialTimeSheet()
             }
             .sheet(isPresented: $showCancelSheet) {
                 SLCancelScheduleSheet()
@@ -367,22 +371,28 @@ struct SLHomeView: View {
     private var trialSection: some View {
         let jobs = store.trialJobs.sorted { $0.targetAt < $1.targetAt }
         return VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { trialExpanded.toggle() }
-            } label: {
-                HStack(spacing: 4) {
-                    Text("试用定时申请（\(jobs.count)）")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(AppTheme.textPrimary)
-                    Image(systemName: trialExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(AppTheme.textHint)
-                    Spacer()
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { trialExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("试用定时申请（\(jobs.count)）")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Image(systemName: trialExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppTheme.textHint)
+                    }
+                    .contentShape(Rectangle())
+                    .dxSortableHeader()
                 }
-                .contentShape(Rectangle())
-                .dxSortableHeader()
+                .buttonStyle(.plain)
+                Spacer()
+                Button("定时 \(store.trialTimeText) ⚙") { showTrialTimeSheet = true }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(AppTheme.brand)
+                    .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
             if trialExpanded {
                 ForEach(jobs) { job in
                     SLTrialJobRow(job: job) {
@@ -889,6 +899,120 @@ struct SLGrabOffsetSheet: View {
                 }
             }
             .onAppear { value = store.grabOffsetSec }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - 试用定时申请时间设置
+
+struct SLTrialTimeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Bindable private var store = SLStore.shared
+    @State private var custom: Bool = false
+    @State private var hour: Int = 0
+    @State private var minute: Int = 1
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("设置试用定时申请时间")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AppTheme.textPrimary)
+                    Text("默认跟随站点提示，在下一个 00:01（或提示的 X 点 01 分）自动重试申请。开启后可固定为每天指定时刻（北京时间）。")
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(spacing: 12) {
+                    Toggle(isOn: $custom) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("固定每天指定时间")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Text(custom
+                                 ? "当前设定：每天 \(SLConfig.trialTimeText(hour: hour, minute: minute))"
+                                 : "当前：跟随接口提示（默认 00:01）")
+                                .font(.caption)
+                                .foregroundStyle(AppTheme.textHint)
+                        }
+                    }
+                    .tint(AppTheme.brand)
+                    .disabled(false)
+
+                    if custom {
+                        HStack(spacing: 10) {
+                            Picker("时", selection: $hour) {
+                                ForEach(0..<24, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                            }
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: .infinity)
+                            Text(":")
+                                .font(.title2.weight(.bold))
+                                .foregroundStyle(AppTheme.brand)
+                            Picker("分", selection: $minute) {
+                                ForEach(0..<60, id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+                            }
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: .infinity)
+                        }
+                        .padding(10)
+                        .background(AppTheme.logBG)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+
+                        let presets: [(hour: Int, minute: Int)] = [(0, 1), (8, 0), (12, 0), (20, 0), (23, 59)]
+                        HStack(spacing: 8) {
+                            ForEach(Array(presets.enumerated()), id: \.offset) { _, p in
+                                let selected = hour == p.hour && minute == p.minute
+                                if selected {
+                                    Button(SLConfig.trialTimeText(hour: p.hour, minute: p.minute)) {
+                                        hour = p.hour
+                                        minute = p.minute
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .buttonStyle(DXPrimaryButton(compact: true))
+                                } else {
+                                    Button(SLConfig.trialTimeText(hour: p.hour, minute: p.minute)) {
+                                        hour = p.hour
+                                        minute = p.minute
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .buttonStyle(DXOutlineButton(compact: true))
+                                }
+                            }
+                        }
+                    }
+                }
+                .dxCard()
+
+                Text("保存后，等待中的试用定时申请会立即调整到新设定的下一个时间点。")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.textHint)
+                Spacer()
+            }
+            .padding()
+            .background(AppTheme.bg)
+            .navigationTitle("定时申请时间")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") {
+                        store.setTrialApplyTime(custom: custom, hour: hour, minute: minute)
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+            .onAppear {
+                custom = store.trialApplyCustom
+                hour = store.trialApplyHour
+                minute = store.trialApplyMinute
+            }
         }
         .presentationDetents([.medium, .large])
     }

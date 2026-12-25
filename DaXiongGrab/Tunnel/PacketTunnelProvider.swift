@@ -41,11 +41,44 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        // 主 App 被上划关闭后进程已不存在，VPN 被系统 / 其他 VPN 抢占关闭时只有扩展能发提醒。
+        // 主 App 主动关闭前会先把共享状态里的 vpnTunnelEnabled 置为 false，据此区分「主动关闭」与「被关闭」。
+        if Self.shouldAlertOnStop(reason) {
+            let stillEnabled = Self.readVPNSwitchFromSharedState()
+            if stillEnabled {
+                DXLocalNotifier.postVPNDisabled()
+                SharedLog.shared.append(.system, account: "隧道",
+                                        text: "⚠ VPN 通道已关闭，后台定时任务已停止，请重新开启或切换其他保活通道",
+                                        stamp: DXClock.shared.stamp())
+            }
+        }
         TunnelTicker.shared.stop()
         Task { @DXEngineActor in
             TunnelRuntime.shared.stop(reason)
         }
         completionHandler()
+    }
+
+    private struct VPNStateSnapshot: Decodable {
+        var vpnTunnelEnabled: Bool?
+    }
+
+    private static func readVPNSwitchFromSharedState() -> Bool {
+        guard let data = DXShared.readData(DXShared.stateURL("dx_state.json")),
+              let snap = try? JSONDecoder().decode(VPNStateSnapshot.self, from: data) else { return true }
+        return snap.vpnTunnelEnabled ?? true
+    }
+
+    private static func shouldAlertOnStop(_ reason: NEProviderStopReason) -> Bool {
+        switch reason {
+        case .userInitiated, .none, .providerFailed, .unexpectedDisconnect,
+             .authenticationCanceled, .configurationFailed, .noNetworkAvailable:
+            return true
+        case .sleep, .wake, .idleTimeout, .crashedDisabled, .suppressedByUser:
+            return false
+        @unknown default:
+            return true
+        }
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {

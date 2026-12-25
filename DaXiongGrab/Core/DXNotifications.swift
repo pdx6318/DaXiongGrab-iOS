@@ -27,29 +27,24 @@ struct DXResultNotice: Identifiable {
 #endif
 final class DXNotifications {
     static let shared = DXNotifications()
-    private let center = UNUserNotificationCenter.current()
     private(set) var authorized = false
 
+    /// 只在主 App 申请通知权限：扩展进程读到的授权状态固定是 .notDetermined，
+    /// 在扩展里调用 requestAuthorization 不会弹窗，反而可能干扰主 App 的授权状态。
     func requestAuthorization() {
-        center.getNotificationSettings { [weak self] settings in
-            #if TUNNEL_EXTENSION
-            Task { @DXEngineActor in
-                self?.authorized = settings.authorizationStatus == .authorized
-            }
-            #else
+        #if TUNNEL_EXTENSION
+        return
+        #else
+        UNUserNotificationCenter.current().getNotificationSettings { [weak self] settings in
             Task { @MainActor in
                 self?.authorized = settings.authorizationStatus == .authorized
             }
-            #endif
             guard settings.authorizationStatus == .notDetermined else { return }
-            self?.center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-                #if TUNNEL_EXTENSION
-                Task { @DXEngineActor in self?.authorized = granted }
-                #else
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
                 Task { @MainActor in self?.authorized = granted }
-                #endif
             }
         }
+        #endif
     }
 
     func scheduleBackup(for job: ScheduledJob, accountName: String) {
@@ -75,34 +70,40 @@ final class DXNotifications {
         }
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
         let req = UNNotificationRequest(identifier: backupID(job), content: content, trigger: trigger)
-        center.add(req) { _ in
+        UNUserNotificationCenter.current().add(req) { _ in
             if let tmpIcon = tmpIcon { try? FileManager.default.removeItem(at: tmpIcon) }
         }
     }
 
     func cancelBackup(_ job: ScheduledJob) {
-        center.removePendingNotificationRequests(withIdentifiers: [backupID(job)])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [backupID(job)])
     }
 
     /// 取消某账号全部定时提醒（可能同时有 2 条）
     func cancelBackup(accountID: UUID) {
         let key = accountID.uuidString
-        center.getPendingNotificationRequests { [weak self] requests in
+        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
             let ids = requests.filter {
                 ($0.content.userInfo["kind"] as? String) == "backup"
                     && ($0.content.userInfo["accountID"] as? String) == key
             }.map { $0.identifier }
             guard !ids.isEmpty else { return }
-            self?.center.removePendingNotificationRequests(withIdentifiers: ids)
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
         }
     }
 
     func cancelAllBackups() {
-        center.getPendingNotificationRequests { requests in
+        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
             let ids = requests.filter { ($0.content.userInfo["kind"] as? String) == "backup" }
                 .map { $0.identifier }
-            self.center.removePendingNotificationRequests(withIdentifiers: ids)
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
         }
+    }
+
+    /// VPN 通道被外部关闭（含主 App 被划掉后由其他 VPN 抢占）时的提醒。
+    /// 主 App 与隧道扩展共用同一个去重键，只会弹一条。
+    func notifyVPNDisabled() {
+        DXLocalNotifier.postVPNDisabled()
     }
 
     func notifyResult(accountID: UUID, accountName: String, result: GrabResult, imageURL: String = "") {
@@ -141,37 +142,21 @@ final class DXNotifications {
         let isSuccessResult: Bool
         if case .success = result { isSuccessResult = true } else { isSuccessResult = false }
 
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        // 只有抢购成功的结果通知允许点击后跳转到该账号的任务中心；未抢到 / 已抢光 / 异常等只展示不跳转
-        content.userInfo = [
-            "accountID": accountID.uuidString,
-            "kind": "result",
-            "navigate": isSuccessResult ? "task" : "none"
-        ]
-        if isSuccessResult {
-            content.interruptionLevel = .timeSensitive
-        }
-        // 默认带上小熊图标；若有商品图，下面 attachImage 会用商品图替换附件
-        var tmpIcon: URL?
-        if let (attachment, tmp) = makeBundledIconAttachment() {
-            content.attachments = [attachment]
-            tmpIcon = tmp
-        }
-        let identifier = "result-\(UUID().uuidString)"
-        let req = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        center.add(req) { [weak self] error in
-            if let tmpIcon = tmpIcon { try? FileManager.default.removeItem(at: tmpIcon) }
-            if error != nil {
-                #if TUNNEL_EXTENSION
-                Task { @DXEngineActor in self?.requestAuthorization() }
-                #else
-                Task { @MainActor in self?.requestAuthorization() }
-                #endif
-            }
-        }
+        // 单条通知一次投递：不再异步补图二次 add（同一 identifier 再次 add 会触发重复横幅）
+        _ = DXLocalNotifier.post(
+            title: title,
+            body: body,
+            identifier: "result-\(accountID.uuidString)-\(abs(title.hashValue))",
+            dedupeKey: "result-\(accountID.uuidString)-\(title)",
+            dedupeWindow: 150,
+            userInfo: [
+                "accountID": accountID.uuidString,
+                "kind": "result",
+                "navigate": isSuccessResult ? "task" : "none"
+            ],
+            threadIdentifier: "dx-result",
+            timeSensitive: isSuccessResult
+        )
 
         // 抢到 / 待确认时前台同步弹窗，避免未授权通知或系统拦截时错过结果
         let showInAppAlert: Bool
@@ -183,16 +168,7 @@ final class DXNotifications {
             let notice = DXResultNotice(accountID: accountID, title: title, body: body, isSuccess: isSuccessResult)
             NotificationCenter.default.post(name: .dxResultNotice, object: notice)
         }
-
-        var fullImage = imageURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !fullImage.isEmpty && !fullImage.hasPrefix("http") {
-            fullImage = DXConfig.baseURL + (fullImage.hasPrefix("/") ? "" : "/") + fullImage
-        }
-        if !fullImage.isEmpty, let url = URL(string: fullImage) {
-            attachImage(url, to: identifier, title: title, body: body,
-                        accountID: accountID.uuidString, timeSensitive: isSuccessResult,
-                        navigateOnTap: isSuccessResult)
-        }
+        _ = imageURL
     }
 
     // MARK: - 关键词提醒
@@ -201,11 +177,11 @@ final class DXNotifications {
     func notifyKeywordMatches(_ matches: [DXAlertMatch], totalMatched: Int, keywords: [String],
                               autoLines: [String] = []) {
         guard let first = matches.first else { return }
-        let content = UNMutableNotificationContent()
+        let title: String
         if matches.count == 1 {
-            content.title = "关键词提醒 · \(first.title)"
+            title = "关键词提醒 · \(first.title)"
         } else {
-            content.title = "关键词提醒 · \(totalMatched) 个商品即将开始"
+            title = "关键词提醒 · \(totalMatched) 个商品即将开始"
         }
         var lines: [String] = []
         for m in matches.prefix(5) {
@@ -218,30 +194,17 @@ final class DXNotifications {
         if !autoLines.isEmpty {
             lines.append("🤖 已自动定时：\(autoLines.prefix(3).joined(separator: "；"))")
         }
-        content.body = lines.joined(separator: "\n")
-        content.sound = .default
-        content.threadIdentifier = "dx-keyword"
-        content.interruptionLevel = .timeSensitive
-        content.userInfo = ["kind": "keyword"]
-
-        var tmpIcon: URL?
-        if let (attachment, tmp) = makeBundledIconAttachment() {
-            content.attachments = [attachment]
-            tmpIcon = tmp
-        }
-        let suffix = UUID().uuidString.prefix(6)
-        let identifier = "keyword-\(Int(Date().timeIntervalSince1970))-\(suffix)"
-        let req = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        center.add(req) { [weak self] error in
-            if let tmpIcon = tmpIcon { try? FileManager.default.removeItem(at: tmpIcon) }
-            if error != nil {
-                #if TUNNEL_EXTENSION
-                Task { @DXEngineActor in self?.requestAuthorization() }
-                #else
-                Task { @MainActor in self?.requestAuthorization() }
-                #endif
-            }
-        }
+        let matchKey = matches.map { $0.tId }.sorted().prefix(5).joined(separator: ",")
+        _ = DXLocalNotifier.post(
+            title: title,
+            body: lines.joined(separator: "\n"),
+            identifier: "keyword-\(abs(matchKey.hashValue))",
+            dedupeKey: "keyword-\(matchKey)",
+            dedupeWindow: 180,
+            userInfo: ["kind": "keyword"],
+            threadIdentifier: "dx-keyword",
+            timeSensitive: true
+        )
     }
 
     // MARK: - 附件
@@ -259,37 +222,6 @@ final class DXNotifications {
             try? FileManager.default.removeItem(at: tmp)
             return nil
         }
-    }
-
-    private func attachImage(_ url: URL, to identifier: String, title: String, body: String,
-                             accountID: String, timeSensitive: Bool, navigateOnTap: Bool) {
-        var req = URLRequest(url: url)
-        req.setValue(DXConfig.referer, forHTTPHeaderField: "Referer")
-        req.setValue(DXConfig.origin, forHTTPHeaderField: "Origin")
-        URLSession.shared.dataTask(with: req) { data, _, _ in
-            guard let data = data else { return }
-            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("dx_notify_\(UUID().uuidString).jpg")
-            try? data.write(to: tmp)
-            guard let attachment = try? UNNotificationAttachment(identifier: "img", url: tmp, options: nil) else {
-                try? FileManager.default.removeItem(at: tmp)
-                return
-            }
-            let updatedContent = UNMutableNotificationContent()
-            updatedContent.title = title
-            updatedContent.body = body
-            updatedContent.sound = .default
-            updatedContent.userInfo = [
-                "accountID": accountID,
-                "kind": "result",
-                "navigate": navigateOnTap ? "task" : "none"
-            ]
-            updatedContent.interruptionLevel = timeSensitive ? .timeSensitive : .active
-            updatedContent.attachments = [attachment]
-            let updated = UNNotificationRequest(identifier: identifier, content: updatedContent, trigger: nil)
-            UNUserNotificationCenter.current().add(updated) { _ in
-                try? FileManager.default.removeItem(at: tmp)
-            }
-        }.resume()
     }
 
     private func backupID(_ job: ScheduledJob) -> String { "backup-\(job.id)" }

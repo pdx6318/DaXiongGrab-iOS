@@ -8,6 +8,10 @@ private struct SLSnapshot: Codable {
     /// 旧版日志字段：新版本日志走独立共享日志 SharedLogs/sl_run.log，仅用于一次性迁移
     var logs: [SLLogLine]?
     var grabOffsetSec: Int?
+    /// 试用定时申请的自定义时间点（北京时间，默认跟随接口提示的 00:01 / X:01）
+    var trialApplyCustom: Bool?
+    var trialApplyHour: Int?
+    var trialApplyMinute: Int?
     var notifiedOrderKeys: [String]?
     var nextMap: [String: [Int64]]?
     var lastOrderCheckAt: Int64?
@@ -31,6 +35,10 @@ final class SLStore {
     /// 石榴运行日志（来自 SharedLogs/sl_run.log，主 App 与隧道扩展共享）
     var logs: [SLLogLine] = []
     var grabOffsetSec: Int = SLConfig.defaultGrabOffsetSec
+    /// 是否启用自定义「试用定时申请」时间点（关闭时跟随接口提示，默认下一个 00:01 / X:01）
+    var trialApplyCustom: Bool = false
+    var trialApplyHour: Int = 0
+    var trialApplyMinute: Int = 1
     var notifiedOrderKeys: [String] = []
     /// 下一波放库存时刻缓存：activityId → [nextAt(服务器时钟域), savedAt(本机毫秒)]
     var nextMap: [Int64: [Int64]] = [:]
@@ -92,6 +100,9 @@ final class SLStore {
         grabTasks = snap.grabTasks ?? []
         trialJobs = snap.trialJobs ?? []
         grabOffsetSec = max(0, min(60, snap.grabOffsetSec ?? SLConfig.defaultGrabOffsetSec))
+        trialApplyCustom = snap.trialApplyCustom ?? false
+        trialApplyHour = max(0, min(23, snap.trialApplyHour ?? 0))
+        trialApplyMinute = max(0, min(59, snap.trialApplyMinute ?? 1))
         notifiedOrderKeys = snap.notifiedOrderKeys ?? []
         lastOrderCheckAt = snap.lastOrderCheckAt ?? 0
         orderCheckEnabled = snap.orderCheckEnabled ?? true
@@ -133,7 +144,11 @@ final class SLStore {
         var map: [String: [Int64]] = [:]
         for (k, v) in nextMap { map[String(k)] = v }
         let snap = SLSnapshot(accounts: accounts, grabTasks: grabTasks, trialJobs: trialJobs, logs: nil,
-                              grabOffsetSec: grabOffsetSec, notifiedOrderKeys: notifiedOrderKeys,
+                              grabOffsetSec: grabOffsetSec,
+                              trialApplyCustom: trialApplyCustom,
+                              trialApplyHour: trialApplyHour,
+                              trialApplyMinute: trialApplyMinute,
+                              notifiedOrderKeys: notifiedOrderKeys,
                               nextMap: map, lastOrderCheckAt: lastOrderCheckAt,
                               orderCheckEnabled: orderCheckEnabled)
         guard let data = try? JSONEncoder().encode(snap) else { return }
@@ -293,5 +308,27 @@ final class SLStore {
     func setGrabOffset(_ sec: Int) {
         grabOffsetSec = max(0, min(60, sec))
         save()
+    }
+
+    /// 设置「试用定时申请」的定时时间；开启自定义时，把等待中的试用定时同步改到新的下一个时间点
+    func setTrialApplyTime(custom: Bool, hour: Int, minute: Int) {
+        trialApplyCustom = custom
+        trialApplyHour = max(0, min(23, hour))
+        trialApplyMinute = max(0, min(59, minute))
+        if custom {
+            let now = DXClock.nowServerMs()
+            let target = SLConfig.nextHourApplyAt(nowMs: now, hour: trialApplyHour, minute: trialApplyMinute)
+            for i in trialJobs.indices {
+                trialJobs[i].targetAt = target
+            }
+            log("设置", "试用定时申请时间已设为每天 \(SLConfig.trialTimeText(hour: trialApplyHour, minute: trialApplyMinute))（等待中的定时已同步调整）")
+        } else {
+            log("设置", "试用定时申请时间已恢复跟随接口提示")
+        }
+        save()
+    }
+
+    var trialTimeText: String {
+        SLConfig.trialTimeText(hour: trialApplyHour, minute: trialApplyMinute)
     }
 }
