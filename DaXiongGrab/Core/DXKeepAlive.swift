@@ -12,6 +12,22 @@ import UIKit
 ///
 /// 注意：从多任务界面上划「强制退出」仍会终止普通 App 进程（这是 Apple 对非 VPN 扩展 App 的系统限制），
 /// 此时依靠开抢前 2 秒的定时提醒点击补抢 / 重新打开 App 后 30 秒内补抢。
+/// 后台保活通道（三选一）：关闭 / 低音量音频 / 后台定位 / VPN 隧道定时任务
+enum DXKeepAliveChannel: String {
+    case off = "已关闭"
+    case audio = "低音量音频"
+    case location = "后台定位"
+    case vpn = "VPN 隧道"
+
+    static var current: DXKeepAliveChannel {
+        let st = DXStore.shared
+        if st.vpnTunnelEnabled { return .vpn }
+        if st.audioKeepAliveEnabled { return .audio }
+        if st.locationKeepAliveEnabled { return .location }
+        return .off
+    }
+}
+
 @MainActor
 final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
     static let shared = DXKeepAlive()
@@ -161,12 +177,34 @@ final class DXKeepAlive: NSObject, AVAudioPlayerDelegate {
         location.requestAuthorization()
     }
 
-    /// 后台保活总开关：关闭立即停止全部通道，重新开启时若有任务会按需恢复
-    func setUserEnabled(_ enabled: Bool) {
-        DXStore.shared.keepAliveUserEnabled = enabled
-        DXStore.shared.save()
-        DXScheduler.shared.syncKeepAlive()
-        keepLog(enabled ? "用户开启后台保活总开关" : "用户关闭后台保活总开关（保活已停止）")
+    /// 三选一统一入口：切换任一通道都会先关闭其余通道，避免后台通道叠加
+    static func selectChannel(_ channel: DXKeepAliveChannel) async {
+        switch channel {
+        case .audio:
+            if DXStore.shared.vpnTunnelEnabled {
+                await DXVPNTunnelManager.shared.setEnabled(false)
+            }
+            shared.setAudioEnabled(true)
+            DXStore.shared.logSystem("保活", "保活通道已切换为：低音量音频")
+        case .location:
+            if DXStore.shared.vpnTunnelEnabled {
+                await DXVPNTunnelManager.shared.setEnabled(false)
+            }
+            shared.setLocationEnabled(true)
+            DXStore.shared.logSystem("保活", "保活通道已切换为：后台定位")
+        case .vpn:
+            if DXStore.shared.audioKeepAliveEnabled { shared.setAudioEnabled(false) }
+            if DXStore.shared.locationKeepAliveEnabled { shared.setLocationEnabled(false) }
+            await DXVPNTunnelManager.shared.setEnabled(true)
+        case .off:
+            if DXStore.shared.vpnTunnelEnabled {
+                await DXVPNTunnelManager.shared.setEnabled(false)
+            } else {
+                if DXStore.shared.audioKeepAliveEnabled { shared.setAudioEnabled(false) }
+                if DXStore.shared.locationKeepAliveEnabled { shared.setLocationEnabled(false) }
+                DXStore.shared.logSystem("保活", "已关闭后台保活")
+            }
+        }
     }
 
     /// 音频保活通道开关：打开时自动关闭定位（二选一）

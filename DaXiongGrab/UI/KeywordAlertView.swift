@@ -23,6 +23,12 @@ struct KeywordAlertView: View {
     @State private var licenseExpanded = false
     @State private var orderCheckExpanded = true
     @State private var orderChecking = false
+    @State private var vpnDisabledAlert = false
+
+    private static let sectionIDs = [
+        "intro", "keywords", "auto", "status", "keepAlive",
+        "pushplus", "orderCheck", "license", "systemLog"
+    ]
 
     private var keywords: [String] { store.alertSettings.cleanedKeywords }
     private var token: String { store.alertSettings.pushplusToken }
@@ -56,17 +62,13 @@ struct KeywordAlertView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    introCard
-                    if enabled {
-                        keywordsCard
-                        autoScheduleCard
-                        statusCard
-                        keepAliveCard
-                        pushplusCard
+                    DXReorderableStack(
+                        page: "settings",
+                        allIDs: Self.sectionIDs,
+                        available: enabled ? Self.sectionIDs : ["intro", "orderCheck", "license", "systemLog"]
+                    ) { key in
+                        settingsSection(key)
                     }
-                    orderCheckCard
-                    licenseCard
-                    systemLogCard
                     HStack(spacing: 6) {
                         Text("抢购助手 \(DXAppInfo.text)")
                             .font(.caption2.monospacedDigit())
@@ -84,7 +86,32 @@ struct KeywordAlertView: View {
                 if alerts.nextCheckAt == 0 && alerts.isEnabledAndReady {
                     alerts.restart()
                 }
+                Task { await DXVPNTunnelManager.shared.syncFromPreferences() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: DXVPNTunnelManager.vpnDisabledAlertNotification)) { _ in
+                vpnDisabledAlert = true
+            }
+            .alert("VPN 通道已关闭", isPresented: $vpnDisabledAlert) {
+                Button("知道了") {}
+            } message: {
+                Text("后台定时任务已停止。请重新开启 VPN 通道，或切换为音频 / 定位保活，避免错过开抢。")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func settingsSection(_ key: String) -> some View {
+        switch key {
+        case "intro": introCard
+        case "keywords": keywordsCard
+        case "auto": autoScheduleCard
+        case "status": statusCard
+        case "keepAlive": keepAliveCard
+        case "pushplus": pushplusCard
+        case "orderCheck": orderCheckCard
+        case "license": licenseCard
+        case "systemLog": systemLogCard
+        default: EmptyView()
         }
     }
 
@@ -134,6 +161,7 @@ struct KeywordAlertView: View {
                         .foregroundStyle(AppTheme.textHint)
                 }
                 .contentShape(Rectangle())
+                .dxSortableHeader()
             }
             .buttonStyle(.plain)
             if licenseExpanded {
@@ -214,6 +242,7 @@ struct KeywordAlertView: View {
                             .foregroundStyle(AppTheme.textHint)
                     }
                     .contentShape(Rectangle())
+                    .dxSortableHeader()
                 }
                 .buttonStyle(.plain)
                 Toggle("", isOn: enabledBinding)
@@ -350,6 +379,7 @@ struct KeywordAlertView: View {
                         .foregroundStyle(AppTheme.textHint)
                 }
                 .contentShape(Rectangle())
+                .dxSortableHeader()
             }
             .buttonStyle(.plain)
             if keywordsExpanded {
@@ -457,6 +487,7 @@ struct KeywordAlertView: View {
                         .foregroundStyle(AppTheme.textHint)
                 }
                 .contentShape(Rectangle())
+                .dxSortableHeader()
             }
             .buttonStyle(.plain)
 
@@ -679,6 +710,7 @@ struct KeywordAlertView: View {
                         .foregroundStyle(AppTheme.textHint)
                 }
                 .contentShape(Rectangle())
+                .dxSortableHeader()
             }
             .buttonStyle(.plain)
 
@@ -790,6 +822,7 @@ struct KeywordAlertView: View {
                         .foregroundStyle(AppTheme.textHint)
                 }
                 .contentShape(Rectangle())
+                .dxSortableHeader()
             }
             .buttonStyle(.plain)
 
@@ -857,6 +890,17 @@ struct KeywordAlertView: View {
 
     // MARK: - 系统日志
 
+    /// 过滤掉历史版本遗留的签名 / 容器 / 进程等技术诊断行，界面只展示用户能看懂的内容
+    private static func isUserReadableLog(_ line: LogLine) -> Bool {
+        let t = line.text
+        let technical = ["pid ", "app group", "group.c24165", "group.com.qianggou",
+                         "bundleid", "mobileprovision", "providerconfiguration",
+                         "10.8.0.0", "reason=", "系统 vpn 配置清单", "dx_run.log",
+                         "sl_run.log", "system.log", "日志通道", "signing", "entitlement"]
+        for kw in technical where t.localizedCaseInsensitiveContains(kw) { return false }
+        return true
+    }
+
     private var systemLogCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -870,6 +914,7 @@ struct KeywordAlertView: View {
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
             }
+            .dxSortableHeader()
             if systemLogExpanded {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -879,7 +924,7 @@ struct KeywordAlertView: View {
                                     .font(.caption)
                                     .foregroundStyle(AppTheme.textHint)
                             } else {
-                                ForEach(store.systemLogs) { line in
+                                ForEach(store.systemLogs.filter(Self.isUserReadableLog)) { line in
                                     Text("\(line.stamp) [\(line.account)] \(line.text)")
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundStyle(AppTheme.logText)
@@ -916,81 +961,101 @@ struct KeywordAlertView: View {
 
     // MARK: - 后台保活（多通道）
 
+    /// 折叠状态显示当前运行的保活渠道（三选一）
+    private var keepAliveStatusBadge: (text: String, ok: Bool) {
+        let ka = DXKeepAlive.shared
+        let vpn = DXVPNTunnelManager.shared
+        switch DXKeepAliveChannel.current {
+        case .off:
+            return ("未开启", false)
+        case .audio:
+            let on = ka.isActive && ka.isPlaying
+            return ("低音量音频 · \(on ? "运行中" : "待命")", on)
+        case .location:
+            let on = ka.location.isRunning
+            return ("后台定位 · \(on ? "运行中" : "待命")", on)
+        case .vpn:
+            let on = vpn.status == .connected
+            let label = vpn.busy ? "正在开启…" : vpn.statusText
+            return ("VPN 通道 · \(label)", on)
+        }
+    }
+
     private var keepAliveCard: some View {
         TimelineView(.periodic(from: .now, by: 2)) { _ in
             let ka = DXKeepAlive.shared
             let vpn = DXVPNTunnelManager.shared
+            let badge = keepAliveStatusBadge
+            let current = DXKeepAliveChannel.current
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { keepAliveExpanded.toggle() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "shield.lefthalf.filled")
-                                .foregroundStyle(AppTheme.brand)
-                            Text("后台保活（多通道）")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(AppTheme.textPrimary)
-                            Spacer(minLength: 2)
-                            Text(!store.keepAliveUserEnabled ? "已关闭" : (ka.isActive ? "运行中" : "待命"))
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { keepAliveExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "shield.lefthalf.filled")
+                            .foregroundStyle(AppTheme.brand)
+                        Text("后台保活（三选一）")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(AppTheme.textPrimary)
+                        Spacer(minLength: 2)
+                        if !keepAliveExpanded {
+                            Text(badge.text)
                                 .font(.caption2.weight(.medium))
-                                .foregroundStyle(!store.keepAliveUserEnabled ? AppTheme.textHint : (ka.isActive ? AppTheme.state("success") : AppTheme.textHint))
-                            Image(systemName: keepAliveExpanded ? "chevron.up" : "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(AppTheme.textHint)
+                                .foregroundStyle(badge.ok ? AppTheme.state("success") : AppTheme.textHint)
+                                .lineLimit(1)
                         }
-                        .contentShape(Rectangle())
+                        Image(systemName: keepAliveExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(AppTheme.textHint)
                     }
-                    .buttonStyle(.plain)
-                    Toggle("", isOn: Binding(
-                        get: { store.keepAliveUserEnabled },
-                        set: { DXKeepAlive.shared.setUserEnabled($0) }
-                    ))
-                    .labelsHidden()
-                    .tint(AppTheme.brand)
-                    .scaleEffect(0.8)
-                    .frame(width: 40)
-                    .accessibilityLabel("后台保活总开关")
+                    .contentShape(Rectangle())
+                    .dxSortableHeader()
                 }
+                .buttonStyle(.plain)
+
                 if keepAliveExpanded {
                     keepAliveRow(icon: "speaker.wave.2.fill",
                                  title: "低音量音频",
-                                 state: ka.audioStateText,
-                                 ok: store.audioKeepAliveEnabled && ka.isActive && ka.isPlaying,
+                                 state: current == .audio ? ka.audioStateText : "已关闭",
+                                 ok: current == .audio && ka.isActive && ka.isPlaying,
                                  toggle: Binding(
-                                    get: { store.audioKeepAliveEnabled },
-                                    set: { DXKeepAlive.shared.setAudioEnabled($0) }
+                                    get: { current == .audio },
+                                    set: { on in
+                                        Task { await DXKeepAlive.selectChannel(on ? .audio : .off) }
+                                    }
                                  ),
                                  toggleLabel: "音频保活开关")
                     keepAliveRow(icon: "location.fill",
                                  title: "后台定位（始终允许）",
-                                 state: store.locationKeepAliveEnabled ? ka.location.statusText : "已关闭",
-                                 ok: store.locationKeepAliveEnabled && ka.location.isRunning,
+                                 state: current == .location ? ka.location.statusText : "已关闭",
+                                 ok: current == .location && ka.location.isRunning,
                                  toggle: Binding(
-                                    get: { store.locationKeepAliveEnabled },
-                                    set: { DXKeepAlive.shared.setLocationEnabled($0) }
+                                    get: { current == .location },
+                                    set: { on in
+                                        Task { await DXKeepAlive.selectChannel(on ? .location : .off) }
+                                    }
                                  ),
                                  toggleLabel: "后台定位保活开关")
                     keepAliveRow(icon: "lock.shield.fill",
-                                 title: "VPN 隧道定时任务",
-                                 state: vpn.busy ? "正在处理…" : (store.vpnTunnelEnabled ? vpn.statusText : "已关闭"),
-                                 ok: store.vpnTunnelEnabled && vpn.status == .connected,
+                                 title: "VPN 通道定时任务",
+                                 state: current == .vpn ? (vpn.busy ? "正在处理…" : vpn.statusText) : "已关闭",
+                                 ok: current == .vpn && vpn.status == .connected,
                                  toggle: Binding(
-                                    get: { store.vpnTunnelEnabled },
-                                    set: { newValue in
-                                        Task { await DXVPNTunnelManager.shared.setEnabled(newValue) }
+                                    get: { current == .vpn },
+                                    set: { on in
+                                        Task { await DXKeepAlive.selectChannel(on ? .vpn : .off) }
                                     }
                                  ),
-                                 toggleLabel: "VPN 隧道定时任务开关")
-                    if store.vpnTunnelEnabled {
+                                 toggleLabel: "VPN 通道定时任务开关")
+                    if current == .vpn {
                         if !vpn.isExtensionEmbedded {
-                            vpnHint("⚠ 当前安装包未包含隧道扩展，请使用完整版本安装包。")
+                            vpnHint("⚠ 当前安装包未包含后台隧道扩展，请使用完整版本安装包。")
                         } else if !DXShared.isAppGroupAvailable {
-                            vpnHint("⚠ 当前签名未包含 App Group 共享权限，隧道无法读取账号与任务（需全能签同时给主 App 与扩展授予 group.c24165f29e30909e.1~5）。")
+                            vpnHint("⚠ 当前签名未包含后台隧道所需的共享权限，请联系重新签名安装。")
                         } else if vpn.status != .connected && !vpn.busy {
-                            vpnHint("隧道未连接：请确认系统「设置 → VPN」中已允许「抢购助手定时任务隧道」，或在支持 Network Extension 的签名下重新开启。")
+                            vpnHint("VPN 通道未连接：请在系统「设置 → VPN」中允许「抢购助手定时任务隧道」，或关闭其他 VPN 后重试。")
                         } else {
-                            vpnHint("VPN 隧道已开启：由系统扩展进程接管全部定时任务，上划关闭主 App 后仍会准点执行；音频 / 定位保活会自动停用。")
+                            vpnHint("VPN 通道运行中：定时任务由系统扩展接管，上划关闭主 App 后仍会准点执行。")
                         }
                     }
                     if !vpn.lastError.isEmpty {
@@ -999,15 +1064,15 @@ struct KeywordAlertView: View {
                             .foregroundStyle(AppTheme.state("error"))
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    Text("音频 / 定位二选一，开启一个会关闭另一个；VPN 隧道开启后由扩展接管定时，不依赖音频 / 定位保活。关闭全部保活后上划彻底关闭 App 会被系统终止进程，仅靠提醒点击补抢。")
+                    Text("三条通道三选一，开启任一通道会自动关闭其余两条。VPN 通道由系统扩展接管定时，上划关闭主 App 仍会继续运行；音频 / 定位在上划彻底关闭 App 后会被系统终止，仅靠提醒点击补抢。")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textHint)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         Button("授权保活权限") { DXKeepAlive.shared.requestPermissions() }
                             .buttonStyle(DXOutlineButton(compact: true))
-                            .disabled(!store.locationKeepAliveEnabled)
-                            .opacity(store.locationKeepAliveEnabled ? 1 : 0.42)
+                            .disabled(current != .location)
+                            .opacity(current == .location ? 1 : 0.42)
                         Button("打开系统设置") {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
                                 UIApplication.shared.open(url)
@@ -1119,6 +1184,7 @@ struct KeywordAlertView: View {
                         .foregroundStyle(AppTheme.textHint)
                 }
                 .contentShape(Rectangle())
+                .dxSortableHeader()
             }
             .buttonStyle(.plain)
 

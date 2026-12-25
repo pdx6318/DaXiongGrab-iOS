@@ -40,8 +40,9 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     statusCard
-                    accountsSection
-                    logPanel
+                    DXReorderableStack(page: "dx_home", allIDs: ["accounts", "log"]) { key in
+                        if key == "accounts" { accountsSection } else { logPanel }
+                    }
 
                     Button {
                         showDisclaimer = true
@@ -311,6 +312,7 @@ struct ContentView: View {
                         }
                     }
                     .contentShape(Rectangle())
+                    .dxSortableHeader()
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 4)
@@ -377,6 +379,7 @@ struct ContentView: View {
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
             }
+            .dxSortableHeader()
             if logExpanded {
                 ScrollViewReader { proxy in
                     ScrollView {

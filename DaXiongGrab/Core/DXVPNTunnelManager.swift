@@ -1,6 +1,7 @@
 import Foundation
 import NetworkExtension
 import SwiftUI
+import UserNotifications
 
 /// VPN 隧道保活管理（仅主 App 编译）：
 /// 开启后安装一份 PacketTunnel 配置并启动扩展进程（参考工程 ios/CrossApp/BackgroundProbe.swift 实测流程）：
@@ -12,6 +13,7 @@ import SwiftUI
 final class DXVPNTunnelManager {
     static let shared = DXVPNTunnelManager()
     static let fallbackProviderBundleIdentifier = "com.qianggou.zhushou.ios.tunnel"
+    static let vpnDisabledAlertNotification = Notification.Name("dxVPNDisabledAlert")
 
     /// 运行时从实际安装的 .appex/Info.plist 读取真实 Bundle ID（全能签重签改写扩展 ID 后仍能对上）
     static let embeddedTunnelBundleID: String? = {
@@ -39,6 +41,8 @@ final class DXVPNTunnelManager {
     private var manager: NETunnelProviderManager?
     private var observer: NSObjectProtocol?
     private var lastTakeover = false
+    private var hadConnected = false
+    private var lastAlertAt: TimeInterval = 0
     private var pollTask: Task<Void, Never>?
 
     /// 隧道已连接 / 连接中 / 重连中 → 扩展正在接管
@@ -53,12 +57,12 @@ final class DXVPNTunnelManager {
 
     var statusText: String {
         switch status {
-        case .connected: return "运行中（扩展已接管定时）"
+        case .connected: return "运行中"
         case .connecting: return "连接中…"
         case .reasserting: return "重连中…"
         case .disconnecting: return "断开中…"
         case .disconnected: return "未连接"
-        case .invalid: return "未配置"
+        case .invalid: return "未开启"
         @unknown default: return "未知"
         }
     }
@@ -84,12 +88,13 @@ final class DXVPNTunnelManager {
             }) {
                 manager = m
                 status = m.connection.status
+                if status == .connected { hadConnected = true }
             } else {
                 manager = nil
                 status = DXStore.shared.vpnTunnelEnabled ? .disconnected : .invalid
             }
         } catch {
-            lastError = "读取 VPN 配置失败：\(error.localizedDescription)"
+            lastError = "读取 VPN 状态失败，请重试。"
         }
         refreshStatus()
         await applyTunnelMode()
@@ -115,7 +120,10 @@ final class DXVPNTunnelManager {
     private func refreshStatus() {
         if let m = manager {
             status = m.connection.status
-            if status == .connected { lastError = "" }
+            if status == .connected {
+                hadConnected = true
+                lastError = ""
+            }
         }
     }
 
@@ -134,19 +142,6 @@ final class DXVPNTunnelManager {
         return m
     }
 
-    private func logInstalledVPNs() async {
-        let all = (try? await NETunnelProviderManager.loadAllFromPreferences()) ?? []
-        if all.isEmpty {
-            DXStore.shared.logSystem("隧道", "系统 VPN 配置清单：（空）")
-            return
-        }
-        let desc = all.map { m -> String in
-            let bid = (m.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier ?? "系统内置"
-            return "\(bid) [enabled=\(m.isEnabled), status=\(m.connection.status.rawValue)]"
-        }.joined(separator: " | ")
-        DXStore.shared.logSystem("隧道", "系统 VPN 配置清单：\(desc)")
-    }
-
     /// 开关切换（保活设置页调用）
     func setEnabled(_ enabled: Bool) async {
         guard !busy else { return }
@@ -154,19 +149,25 @@ final class DXVPNTunnelManager {
         lastError = ""
         defer { busy = false }
         if enabled {
+            // 三选一兜底：开启 VPN 通道时先停掉音频 / 定位保活
+            if DXStore.shared.audioKeepAliveEnabled || DXStore.shared.locationKeepAliveEnabled {
+                DXKeepAlive.shared.setAudioEnabled(false)
+                DXKeepAlive.shared.setLocationEnabled(false)
+            }
             guard isExtensionEmbedded else {
-                lastError = "当前安装包未包含 VPN 隧道扩展（PlugIns/DaXiongGrabTunnel.appex），无法开启"
+                lastError = "当前安装包未包含后台隧道扩展，请使用完整版本安装包。"
                 DXStore.shared.vpnTunnelEnabled = false
                 DXStore.shared.save()
                 return
             }
             guard DXShared.isAppGroupAvailable else {
-                lastError = "当前签名未包含证书授予的 App Group 共享权限，隧道无法读取账号与任务，无法开启"
+                lastError = "当前签名未包含后台隧道所需的共享权限，无法开启，请联系重新签名安装。"
                 DXStore.shared.vpnTunnelEnabled = false
                 DXStore.shared.save()
-                DXStore.shared.logSystem("隧道", "⚠ 开启失败：App Group 不可用｜\(DXShared.logChannelDescription)｜\(DXShared.groupProbeDiagnostics())")
+                DXStore.shared.logSystem("隧道", "⚠ 开启失败：缺少共享权限，请重新签名安装")
                 return
             }
+            hadConnected = false
             DXStore.shared.vpnTunnelEnabled = true
             DXStore.shared.save()
             do {
@@ -174,7 +175,7 @@ final class DXVPNTunnelManager {
                 // 扩展只在 startTunnel 时读取配置：运行中改配置需先停止再启动
                 let st = m.connection.status
                 if st == .connected || st == .connecting || st == .reasserting {
-                    DXStore.shared.logSystem("隧道", "隧道已在运行，先停止以让扩展重新加载配置")
+                    DXStore.shared.logSystem("隧道", "VPN 通道已在运行，正在重新加载")
                     m.connection.stopVPNTunnel()
                     try? await Task.sleep(nanoseconds: 1_200_000_000)
                 }
@@ -192,18 +193,16 @@ final class DXVPNTunnelManager {
                 try await m.loadFromPreferences()
                 manager = m
                 status = m.connection.status
-                DXStore.shared.logSystem("隧道", "正在启用隧道常驻（扩展 \(tunnelBundleID)），保存配置成功")
                 try m.connection.startVPNTunnel()
-                DXStore.shared.logSystem("隧道", "已开启 VPN 隧道定时任务：由隧道扩展接管定时（上划关闭主 App 后仍继续执行）")
+                DXStore.shared.logSystem("隧道", "已开启 VPN 通道：定时任务由后台扩展接管，上划关闭主 App 后仍会继续运行")
                 diagnoseIfNeeded(mgr: m)
                 pollStatusBriefly()
             } catch {
-                lastError = "开启失败：\(error.localizedDescription)（检查证书是否同时给主 App 与 .appex 保留 packet-tunnel-provider / App Groups）"
+                lastError = "无法开启 VPN 通道，请确认已允许 VPN 权限后重试。"
                 DXStore.shared.vpnTunnelEnabled = false
                 DXStore.shared.save()
-                DXStore.shared.logSystem("隧道", "⚠ 开启 VPN 隧道失败：\(error.localizedDescription)")
+                DXStore.shared.logSystem("隧道", "⚠ 开启 VPN 通道失败，请检查 VPN 权限后重试")
                 status = .disconnected
-                await logInstalledVPNs()
             }
         } else {
             do {
@@ -213,27 +212,26 @@ final class DXVPNTunnelManager {
                 try? await m.saveToPreferences()
                 m.connection.stopVPNTunnel()
             } catch {
-                lastError = "关闭失败：\(error.localizedDescription)"
+                lastError = "关闭 VPN 通道失败，请稍后重试。"
             }
             DXStore.shared.vpnTunnelEnabled = false
             DXStore.shared.save()
-            DXStore.shared.logSystem("隧道", "已关闭 VPN 隧道定时任务，恢复主 App 本地定时")
+            DXStore.shared.logSystem("隧道", "已关闭 VPN 通道，恢复主 App 本地定时")
             refreshStatus()
         }
         await applyTunnelMode()
     }
 
-    /// 启动 4 秒后仍未连接 → 输出可定位的诊断信息
+    /// 启动 4 秒后仍未连接 → 给用户可读的排查提示
     private func diagnoseIfNeeded(mgr: NETunnelProviderManager) {
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
             guard let self = self, let current = self.manager, current === mgr else { return }
             self.refreshStatus()
             guard self.status != .connected else { return }
-            let msg = "启动 4 秒后隧道仍未连接（\(self.statusText)）｜检查：①是否同时开着圈×等其他 VPN（iOS 同时只允许一条）②全能签重签时主 App 与 .appex 是否都保留 packet-tunnel-provider 与 App Groups ③扩展是否启动即崩溃"
+            let msg = "VPN 通道未能启动：请关闭其他 VPN（iOS 同时只允许一条），或确认已允许 VPN 权限后重试。"
             self.lastError = msg
             DXStore.shared.logSystem("隧道", "⚠ " + msg)
-            await self.logInstalledVPNs()
         }
     }
 
@@ -251,16 +249,45 @@ final class DXVPNTunnelManager {
 
     /// 根据隧道状态切换「扩展接管 / 主 App 本地调度」
     func applyTunnelMode() async {
-        let takeover = DXStore.shared.vpnTunnelEnabled && isTakeoverConnected
+        let enabled = DXStore.shared.vpnTunnelEnabled
+        let takeover = enabled && isTakeoverConnected
         DXTunnelMode.takeoverActive = takeover
+        if hadConnected && enabled && !isTakeoverConnected &&
+            (status == .disconnected || status == .invalid) && !busy {
+            notifyVPNDisabledIfNeeded()
+        }
         if takeover != lastTakeover {
             lastTakeover = takeover
             DXScheduler.shared.tunnelModeChanged()
             SLScheduler.shared.tunnelModeChanged()
             DXKeywordAlerts.shared.tunnelModeChanged()
             DXStore.shared.logSystem("隧道", takeover
-                ? "隧道已接管定时任务（主 App 暂停本地等待任务）"
-                : "隧道未接管，主 App 恢复本地定时任务")
+                ? "VPN 通道已接管定时任务（主 App 暂停本地等待任务）"
+                : "VPN 通道未接管，主 App 恢复本地定时任务")
+        }
+    }
+
+    /// VPN 模式下被系统关闭 / 被其他 VPN 抢占时：弹本地通知 + 页内提醒，并写一条可读日志
+    private func notifyVPNDisabledIfNeeded() {
+        let now = Date().timeIntervalSince1970
+        guard now - lastAlertAt >= 30 else { return }
+        lastAlertAt = now
+        hadConnected = false
+        DXStore.shared.logSystem("隧道", "⚠ VPN 通道已关闭，后台定时任务已停止，请重新开启或切换其他保活通道")
+        NotificationCenter.default.post(name: Self.vpnDisabledAlertNotification, object: nil)
+
+        let content = UNMutableNotificationContent()
+        content.title = "VPN 通道已关闭"
+        content.body = "后台定时任务已停止，请重新开启 VPN 通道，或改用音频 / 定位保活，避免错过开抢。"
+        content.sound = .default
+        let request = UNNotificationRequest(
+            identifier: "dx_vpn_disabled_\(Int(now))",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+            UNUserNotificationCenter.current().add(request)
         }
     }
 }

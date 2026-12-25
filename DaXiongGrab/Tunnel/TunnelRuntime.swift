@@ -68,14 +68,11 @@ final class TunnelRuntime {
         DXShared.migrateIfNeeded()
         let stamp = DXClock.shared.stamp()
         SharedLog.shared.append(.system, account: "隧道",
-                                text: "VPN 隧道扩展启动 | PID \(getpid()) | 容器 \(DXShared.activeGroupID ?? "本沙盒回退") | \(DXShared.logChannelDescription)",
+                                text: "VPN 通道已启动，后台定时服务就绪",
                                 stamp: stamp)
-        SharedLog.shared.append(.system, account: "隧道",
-                                text: DXShared.signingDiagnostics(),
-                                stamp: DXClock.shared.stamp())
         if !DXShared.isAppGroupAvailable {
             SharedLog.shared.append(.system, account: "隧道",
-                                    text: "⚠ 未获取 App Group 共享容器：隧道进程无法读取主 App 的账号与定时任务（需全能签重签时同时授予主 App 与扩展 App Groups）｜探测：\(DXShared.groupProbeDiagnostics())",
+                                    text: "⚠ 无法读取共享数据，请重新签名安装后再开启 VPN 通道",
                                     stamp: DXClock.shared.stamp())
         }
         // 触发 Store 初始化（读取共享状态）并启动调度核心
@@ -93,15 +90,15 @@ final class TunnelRuntime {
             }
         }
         SharedLog.shared.append(.system, account: "隧道",
-                                text: "定时引擎已接管：大熊定时 \(DXStore.shared.jobs.count) 个 · 石榴预约 \(SLStore.shared.grabTasks.count) 个 · 试用 \(SLStore.shared.trialJobs.count) 个 · 授权 \(lastLicenseActive ? "有效" : "失效")",
+                                text: "后台定时已接管：大熊定时 \(DXStore.shared.jobs.count) 个 · 石榴定时 \(SLStore.shared.grabTasks.count + SLStore.shared.trialJobs.count) 个",
                                 stamp: DXClock.shared.stamp())
     }
 
-    func stop(reason: NEProviderStopReason) {
+    func stop(_ reason: NEProviderStopReason) {
         TunnelTicker.shared.stop()
         started = false
         SharedLog.shared.append(.system, account: "隧道",
-                                text: "VPN 隧道扩展停止（reason=\(reason.rawValue)），定时任务保留在共享状态中",
+                                text: "VPN 通道已停止，定时任务已保存",
                                 stamp: DXClock.shared.stamp())
     }
 
@@ -121,7 +118,7 @@ final class TunnelRuntime {
         if active != lastLicenseActive {
             lastLicenseActive = active
             SharedLog.shared.append(.system, account: "隧道",
-                                    text: active ? "授权校验通过，隧道继续执行定时任务" : "⚠ 授权失效（\(status.message)），隧道停止全部定时与抢购任务",
+                                    text: active ? "授权正常，后台定时继续执行" : "⚠ 授权已失效，后台定时任务已停止，请续期后重试",
                                     stamp: DXClock.shared.stamp())
         }
         if active {
@@ -140,7 +137,7 @@ final class TunnelRuntime {
             let waiting = DXStore.shared.jobs.count
             let slWaiting = SLStore.shared.grabTasks.count + SLStore.shared.trialJobs.count
             SharedLog.shared.append(.system, account: "隧道",
-                                    text: "💓 隧道心跳：后台常驻运行中（大熊定时 \(waiting) 个 · 石榴定时 \(slWaiting) 个）",
+                                    text: "💓 后台常驻运行中（大熊定时 \(waiting) 个 · 石榴定时 \(slWaiting) 个）",
                                     stamp: DXClock.shared.stamp())
         }
     }

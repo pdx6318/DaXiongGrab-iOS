@@ -56,6 +56,7 @@
 		B10000000000000000000043 /* DXVPNTunnelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000043 /* DXVPNTunnelManager.swift */; };
 		B10000000000000000000044 /* DXSyncCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000044 /* DXSyncCoordinator.swift */; };
 		B10000000000000000000045 /* RemoteImageLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000046 /* RemoteImageLoader.swift */; };
+		B10000000000000000000047 /* DXSectionReorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000048 /* DXSectionReorder.swift */; };
 		B20000000000000000000001 /* DXShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000041 /* DXShared.swift */; };
 		B20000000000000000000002 /* SharedLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* SharedLog.swift */; };
 		B20000000000000000000003 /* DXConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* DXConfig.swift */; };
@@ -140,6 +141,7 @@
 		A10000000000000000000044 /* DXSyncCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXSyncCoordinator.swift; sourceTree = "<group>"; };
 		A10000000000000000000045 /* DaXiongGrab.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DaXiongGrab.entitlements; sourceTree = "<group>"; };
 		A10000000000000000000046 /* RemoteImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteImageLoader.swift; sourceTree = "<group>"; };
+		A10000000000000000000048 /* DXSectionReorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DXSectionReorder.swift; sourceTree = "<group>"; };
 		A10000000000000000000050 /* TunnelRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelRuntime.swift; sourceTree = "<group>"; };
 		A10000000000000000000051 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
 		A10000000000000000000052 /* TunnelStubs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TunnelStubs.swift; sourceTree = "<group>"; };
@@ -231,6 +233,7 @@
 			children = (
 				A1000000000000000000000D /* AppTheme.swift */,
 				A10000000000000000000046 /* RemoteImageLoader.swift */,
+				A10000000000000000000048 /* DXSectionReorder.swift */,
 				A10000000000000000000012 /* ContentView.swift */,
 				A1000000000000000000000E /* AccountCardView.swift */,
 				A1000000000000000000000F /* LoginSheet.swift */,
@@ -458,6 +461,7 @@
 				B10000000000000000000043 /* DXVPNTunnelManager.swift in Sources */,
 				B10000000000000000000044 /* DXSyncCoordinator.swift in Sources */,
 				B10000000000000000000045 /* RemoteImageLoader.swift in Sources */,
+				B10000000000000000000047 /* DXSectionReorder.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

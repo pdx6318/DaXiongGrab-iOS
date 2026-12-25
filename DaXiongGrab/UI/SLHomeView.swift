@@ -43,12 +43,19 @@ struct SLHomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     statusCard
-                    accountsSection
-
-                    if !store.grabTasks.isEmpty { grabSection }
-                    if !store.trialJobs.isEmpty { trialSection }
-
-                    logPanel
+                    let slSections = ["accounts", "grab", "trial", "log"]
+                    let slAvailable = ["accounts"]
+                        + (!store.grabTasks.isEmpty ? ["grab"] : [])
+                        + (!store.trialJobs.isEmpty ? ["trial"] : [])
+                        + ["log"]
+                    DXReorderableStack(page: "sl_home", allIDs: slSections, available: slAvailable) { key in
+                        switch key {
+                        case "accounts": accountsSection
+                        case "grab": grabSection
+                        case "trial": trialSection
+                        default: logPanel
+                        }
+                    }
                     disclaimerButton
                 }
                 .padding()
@@ -287,6 +294,7 @@ struct SLHomeView: View {
                         }
                     }
                     .contentShape(Rectangle())
+                    .dxSortableHeader()
                 }
                 .buttonStyle(.plain)
                 Spacer(minLength: 4)
@@ -333,6 +341,7 @@ struct SLHomeView: View {
                             .foregroundStyle(AppTheme.textHint)
                     }
                     .contentShape(Rectangle())
+                    .dxSortableHeader()
                 }
                 .buttonStyle(.plain)
                 Spacer()
@@ -371,6 +380,7 @@ struct SLHomeView: View {
                     Spacer()
                 }
                 .contentShape(Rectangle())
+                .dxSortableHeader()
             }
             .buttonStyle(.plain)
             if trialExpanded {
@@ -400,6 +410,7 @@ struct SLHomeView: View {
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
             }
+            .dxSortableHeader()
             if logExpanded {
                 ScrollViewReader { proxy in
                     ScrollView {

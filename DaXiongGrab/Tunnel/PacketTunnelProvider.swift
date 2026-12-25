@@ -8,7 +8,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         // 入口即写共享日志：即使后续隧道建立失败，也能确认扩展进程被系统拉起
         SharedLog.shared.append(.system, account: "隧道",
-                                text: "startTunnel 入口 | PID \(getpid()) | App Group \(DXShared.isAppGroupAvailable ? "可写(\(DXShared.appGroupID))" : "不可用")",
+                                text: "VPN 通道启动中",
                                 stamp: DXClock.shared.stamp())
 
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
@@ -24,16 +24,13 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             if let error = error {
                 SharedLog.shared.append(.system, account: "隧道",
-                                        text: "⚠ 设置虚拟网卡失败：\(error.localizedDescription)",
+                                        text: "⚠ VPN 通道启动失败，请重试",
                                         stamp: DXClock.shared.stamp())
                 completionHandler(error)
                 return
             }
-            // 参数由主 App 通过 providerConfiguration 随隧道下发，这里只做记录
-            let proto = self.protocolConfiguration as? NETunnelProviderProtocol
-            let source = proto?.providerConfiguration != nil ? "providerConfiguration" : "默认"
             SharedLog.shared.append(.system, account: "隧道",
-                                    text: "隧道已启动 | 不接管公网流量（仅 10.8.0.0/30） | 配置来源 \(source) | 日志通道 \(DXShared.logChannelDescription)",
+                                    text: "VPN 通道已启动，后台定时任务开始运行",
                                     stamp: DXClock.shared.stamp())
             Task { @DXEngineActor in
                 TunnelRuntime.shared.start()
@@ -46,7 +43,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         TunnelTicker.shared.stop()
         Task { @DXEngineActor in
-            TunnelRuntime.shared.stop(reason: reason)
+            TunnelRuntime.shared.stop(reason)
         }
         completionHandler()
     }

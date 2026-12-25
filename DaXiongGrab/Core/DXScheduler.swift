@@ -775,7 +775,7 @@ final class DXScheduler {
             || !SLScheduler.shared.applyingProductIDs.isEmpty
         let channelEnabled = DXStore.shared.audioKeepAliveEnabled || DXStore.shared.locationKeepAliveEnabled
         let needed = (!DXStore.shared.jobs.isEmpty || !runningAccountIDs.isEmpty || alertNeeded || slNeeded)
-            && DXStore.shared.keepAliveUserEnabled && channelEnabled
+            && channelEnabled
         if needed {
             if !keepAliveActive { DXKeepAlive.shared.start(); keepAliveActive = true }
             else { DXKeepAlive.shared.ensureRunning() }
