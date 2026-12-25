@@ -14,7 +14,11 @@ enum DXScheduleCheckResult: Equatable {
 
 /// 定时与抢购调度中心：对齐安卓 GrabScheduler + GrabService 的核心口径。
 /// 开抢前 2 秒启动、提前 5 分钟重校时钟、开抢前 8 秒复验 Cookie、迟到 1 秒放弃、静音音频保活。
+#if TUNNEL_EXTENSION
+@DXEngineActor
+#else
 @MainActor
+#endif
 @Observable
 final class DXScheduler {
     static let shared = DXScheduler()
@@ -657,7 +661,11 @@ final class DXScheduler {
                 durationSec: DXConfig.durationSec,
                 startAtMs: startAtMs,
                 log: { line in
+                    #if TUNNEL_EXTENSION
+                    Task { @DXEngineActor in DXStore.shared.log(name, line) }
+                    #else
                     Task { @MainActor in DXStore.shared.log(name, line) }
+                    #endif
                 }
             )
             if Task.isCancelled { return }

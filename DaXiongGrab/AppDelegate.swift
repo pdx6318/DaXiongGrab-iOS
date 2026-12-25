@@ -12,6 +12,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // 注册后台刷新兜底（需在启动完成前注册）
         MainActor.assumeIsolated {
             DXShared.migrateIfNeeded()
+            DXStore.shared.logSystem("共享", "日志与状态容器：\(DXShared.logChannelDescription)")
+            DXStore.shared.logSystem("共享", DXShared.signingDiagnostics())
+            DXStore.shared.logSystem("共享", "App Group 探测：\(DXShared.groupProbeDiagnostics())")
             DXBackgroundRefresh.shared.register()
             SharedLogHub.shared.start()
             DXSyncCoordinator.shared.start()

@@ -2,43 +2,74 @@ import Foundation
 import NetworkExtension
 
 /// VPN 隧道扩展入口：系统常驻的 PacketTunnel 进程，由主 App 通过 NETunnelProviderManager 启动。
-/// 不接管任何真实流量（不添加默认路由），只利用 VPN 扩展的后台常驻能力运行定时抢购 / 巡检 / 关键词检测。
+/// 虚拟网卡只覆盖 10.8.0.0/30 私有网段，不设 DNS、不接管公网流量（参考工程实测配置），
+/// 只利用 VPN 扩展的后台常驻能力运行定时抢购 / 巡检 / 关键词检测。
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
-        SharedLog.shared.append(.system, account: "隧道", text: "PacketTunnel 扩展进程启动，准备加载共享任务引擎…", stamp: DXClock.shared.stamp())
-        // 仅建立本地虚拟网卡，不接管系统流量（不添加包含路由，默认路由走直连）
+        // 入口即写共享日志：即使后续隧道建立失败，也能确认扩展进程被系统拉起
+        SharedLog.shared.append(.system, account: "隧道",
+                                text: "startTunnel 入口 | PID \(getpid()) | App Group \(DXShared.isAppGroupAvailable ? "可写(\(DXShared.appGroupID))" : "不可用")",
+                                stamp: DXClock.shared.stamp())
+
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "127.0.0.1")
-        let ipv4 = NEIPv4Settings(addresses: ["10.255.255.254"], subnetMasks: ["255.255.255.255"])
-        ipv4.includedRoutes = []
-        ipv4.excludedRoutes = [NEIPv4Route.default()]
+        let ipv4 = NEIPv4Settings(addresses: ["10.8.0.2"], subnetMasks: ["255.255.255.0"])
+        ipv4.includedRoutes = [NEIPv4Route(destinationAddress: "10.8.0.0", subnetMask: "255.255.255.252")]
         settings.ipv4Settings = ipv4
-        setTunnelNetworkSettings(settings) { error in
-            Task { @MainActor in
-                if let error = error {
-                    SharedLog.shared.append(.system, account: "隧道", text: "⚠ 设置虚拟网卡失败：\(error.localizedDescription)", stamp: DXClock.shared.stamp())
-                }
-                TunnelRuntime.shared.start()
+        settings.mtu = 1500
+
+        setTunnelNetworkSettings(settings) { [weak self] error in
+            guard let self = self else {
                 completionHandler(error)
+                return
             }
+            if let error = error {
+                SharedLog.shared.append(.system, account: "隧道",
+                                        text: "⚠ 设置虚拟网卡失败：\(error.localizedDescription)",
+                                        stamp: DXClock.shared.stamp())
+                completionHandler(error)
+                return
+            }
+            // 参数由主 App 通过 providerConfiguration 随隧道下发，这里只做记录
+            let proto = self.protocolConfiguration as? NETunnelProviderProtocol
+            let source = proto?.providerConfiguration != nil ? "providerConfiguration" : "默认"
+            SharedLog.shared.append(.system, account: "隧道",
+                                    text: "隧道已启动 | 不接管公网流量（仅 10.8.0.0/30） | 配置来源 \(source) | 日志通道 \(DXShared.logChannelDescription)",
+                                    stamp: DXClock.shared.stamp())
+            Task { @DXEngineActor in
+                TunnelRuntime.shared.start()
+            }
+            self.pumpPackets()
+            completionHandler(nil)
         }
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        Task { @MainActor in
+        TunnelTicker.shared.stop()
+        Task { @DXEngineActor in
             TunnelRuntime.shared.stop(reason: reason)
-            completionHandler()
         }
+        completionHandler()
     }
 
     override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
-        Task { @MainActor in
+        Task { @DXEngineActor in
             TunnelRuntime.shared.reconcileNow()
-            completionHandler?(Data("ok".utf8))
         }
+        completionHandler?(Data("ok".utf8))
     }
 
     override func sleep(completionHandler: @escaping () -> Void) {
         completionHandler()
     }
 
+    /// 隧道不接管路由，正常情况下无数据包；保留读取循环避免系统认为隧道失活
+    private func pumpPackets() {
+        packetFlow.readPackets { [weak self] packets, protocols in
+            guard let self = self else { return }
+            if !packets.isEmpty {
+                self.packetFlow.writePackets(packets, withProtocols: protocols)
+            }
+            self.pumpPackets()
+        }
+    }
 }

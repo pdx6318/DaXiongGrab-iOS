@@ -16,7 +16,11 @@ private struct SLSnapshot: Codable {
 
 /// 石榴模块独立状态：账号、0元预约、试用定时、偏移秒数等持久化到共享容器 State/sl_state.json，
 /// 与大熊模块（State/dx_state.json）完全分开；运行日志走独立共享日志 sl_run.log。
+#if TUNNEL_EXTENSION
+@DXEngineActor
+#else
 @MainActor
+#endif
 @Observable
 final class SLStore {
     static let shared = SLStore()
@@ -43,12 +47,18 @@ final class SLStore {
     init() {
         fileURL = DXShared.stateURL("sl_state.json")
         load()
+        #if !TUNNEL_EXTENSION
         startTicker()
+        #endif
     }
 
     private func startTicker() {
         tickTask?.cancel()
+        #if TUNNEL_EXTENSION
+        tickTask = Task {
+        #else
         tickTask = Task { @MainActor in
+        #endif
             while !Task.isCancelled {
                 nowServerMs = DXClock.shared.nowServerMs()
                 try? await Task.sleep(nanoseconds: 500_000_000)

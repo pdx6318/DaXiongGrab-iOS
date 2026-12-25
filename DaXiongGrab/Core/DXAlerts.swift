@@ -77,7 +77,11 @@ enum DXPushPlus {
 /// 关键词提醒：每半小时（整点 / 半点）扫描一次「即将开始」商品，
 /// 标题命中任一关键词时发本地通知，并通过 PushPlus 推送到微信。
 /// 仅在「设置」页开启且有至少一个关键词时工作；后台依赖静音音频保活维持进程存活。
+#if TUNNEL_EXTENSION
+@DXEngineActor
+#else
 @MainActor
+#endif
 @Observable
 final class DXKeywordAlerts {
     static let shared = DXKeywordAlerts()

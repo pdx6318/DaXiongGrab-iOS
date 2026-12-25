@@ -20,7 +20,11 @@ struct DXResultNotice: Identifiable {
 /// 本地通知：定时兜底提醒（即使进程被系统杀掉也能到点提醒）+ 抢购结果通知 + 关键词提醒。
 /// 所有通知都附带打包进来的小熊图标作为附件（`dx_notify_icon.png`），
 /// 即便系统缓存了旧的应用图标，通知里也能看到新的卡通熊图标。
+#if TUNNEL_EXTENSION
+@DXEngineActor
+#else
 @MainActor
+#endif
 final class DXNotifications {
     static let shared = DXNotifications()
     private let center = UNUserNotificationCenter.current()
@@ -28,12 +32,22 @@ final class DXNotifications {
 
     func requestAuthorization() {
         center.getNotificationSettings { [weak self] settings in
+            #if TUNNEL_EXTENSION
+            Task { @DXEngineActor in
+                self?.authorized = settings.authorizationStatus == .authorized
+            }
+            #else
             Task { @MainActor in
                 self?.authorized = settings.authorizationStatus == .authorized
             }
+            #endif
             guard settings.authorizationStatus == .notDetermined else { return }
             self?.center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+                #if TUNNEL_EXTENSION
+                Task { @DXEngineActor in self?.authorized = granted }
+                #else
                 Task { @MainActor in self?.authorized = granted }
+                #endif
             }
         }
     }
@@ -151,7 +165,11 @@ final class DXNotifications {
         center.add(req) { [weak self] error in
             if let tmpIcon = tmpIcon { try? FileManager.default.removeItem(at: tmpIcon) }
             if error != nil {
+                #if TUNNEL_EXTENSION
+                Task { @DXEngineActor in self?.requestAuthorization() }
+                #else
                 Task { @MainActor in self?.requestAuthorization() }
+                #endif
             }
         }
 
@@ -217,7 +235,11 @@ final class DXNotifications {
         center.add(req) { [weak self] error in
             if let tmpIcon = tmpIcon { try? FileManager.default.removeItem(at: tmpIcon) }
             if error != nil {
+                #if TUNNEL_EXTENSION
+                Task { @DXEngineActor in self?.requestAuthorization() }
+                #else
                 Task { @MainActor in self?.requestAuthorization() }
+                #endif
             }
         }
     }
@@ -292,21 +314,34 @@ final class DXNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
             // 定时提醒通知：App 被上划关闭时进程已终止，点通知拉起 App 后立即补抢（开抢后 30 秒内有效）
             if let id = (info["accountID"] as? String).flatMap({ UUID(uuidString: $0) }) {
                 let startAt = (info["startAt"] as? NSNumber)?.int64Value ?? 0
+                #if TUNNEL_EXTENSION
+                Task { @DXEngineActor in
+                    DXScheduler.shared.catchUpFromNotification(accountID: id, startAt: startAt)
+                }
+                #else
                 Task { @MainActor in
                     DXScheduler.shared.catchUpFromNotification(accountID: id, startAt: startAt)
                 }
+                #endif
             }
         } else if module == "sl" {
             let accID = (info["accountID"] as? String).flatMap { UUID(uuidString: $0) }
             let orderId = (info["orderId"] as? String) ?? ""
             if kind == "sl_grab_success" || kind == "sl_pending" {
                 let target = SLNotificationTarget(accountID: accID, orderId: orderId, kind: kind)
+                #if TUNNEL_EXTENSION
+                Task { @DXEngineActor in
+                    SLPendingRouter.shared.receive(target)
+                    NotificationCenter.default.post(name: .slSelectTab, object: nil)
+                }
+                #else
                 Task { @MainActor in
                     SLPendingRouter.shared.receive(target)
                     NotificationCenter.default.post(name: .slSelectTab, object: nil)
                 }
+                #endif
             } else {
-                Task { @MainActor in
+                Task {
                     NotificationCenter.default.post(name: .slSelectTab, object: nil)
                 }
             }

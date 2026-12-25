@@ -38,7 +38,11 @@ struct LicenseStatus: Equatable {
 /// - 限时免费：清单 free=true 时所有设备直接可用
 /// - 新用户试用：清单 trialMin>0 时，从未激活过的新设备首次联网自动获得一次试用
 /// - 例行复验：每 30 分钟联网同步一次清单（作废 / 停用 / 续期 / 到期立即生效）
+#if TUNNEL_EXTENSION
+@DXEngineActor
+#else
 @MainActor
+#endif
 @Observable
 final class LicenseManager {
     static let shared = LicenseManager()

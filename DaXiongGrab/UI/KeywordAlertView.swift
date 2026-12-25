@@ -986,7 +986,7 @@ struct KeywordAlertView: View {
                         if !vpn.isExtensionEmbedded {
                             vpnHint("⚠ 当前安装包未包含隧道扩展，请使用完整版本安装包。")
                         } else if !DXShared.isAppGroupAvailable {
-                            vpnHint("⚠ 当前签名未包含 App Group 共享权限，隧道无法读取账号与任务（需签名带 group.com.qianggou.zhushou.ios）。")
+                            vpnHint("⚠ 当前签名未包含 App Group 共享权限，隧道无法读取账号与任务（需全能签同时给主 App 与扩展授予 group.c24165f29e30909e.1~5）。")
                         } else if vpn.status != .connected && !vpn.busy {
                             vpnHint("隧道未连接：请确认系统「设置 → VPN」中已允许「抢购助手定时任务隧道」，或在支持 Network Extension 的签名下重新开启。")
                         } else {

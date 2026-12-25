@@ -23,7 +23,11 @@ private struct DXSnapshot: Codable {
 }
 
 /// 全局状态：账号、定时任务持久化到共享容器 State/dx_state.json；运行日志与系统日志走独立共享日志文件。
+#if TUNNEL_EXTENSION
+@DXEngineActor
+#else
 @MainActor
+#endif
 @Observable
 final class DXStore {
     static let shared = DXStore()
@@ -57,12 +61,18 @@ final class DXStore {
     init() {
         fileURL = DXShared.stateURL("dx_state.json")
         load()
+        #if !TUNNEL_EXTENSION
         startTicker()
+        #endif
     }
 
     private func startTicker() {
         tickTask?.cancel()
+        #if TUNNEL_EXTENSION
+        tickTask = Task {
+        #else
         tickTask = Task { @MainActor in
+        #endif
             while !Task.isCancelled {
                 nowServerMs = DXClock.shared.nowServerMs()
                 try? await Task.sleep(nanoseconds: 500_000_000)

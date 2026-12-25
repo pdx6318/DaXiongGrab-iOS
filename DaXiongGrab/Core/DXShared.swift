@@ -2,19 +2,50 @@ import Foundation
 import Darwin
 
 /// 共享存储入口：主 App 与 VPN 隧道扩展（Network Extension）通过 App Group 容器共享状态、授权与日志。
-/// 未签名 / 签名未包含 App Group 权限时自动回退到本沙盒目录（主 App 仍可正常使用，隧道无法读到主 App 数据时会在日志中提示）。
+/// 按「全能签」证书实际授予的 App Group 逐个探测可写容器（与参考工程 ios/Shared/ProbeStore.swift 实测方案一致）：
+/// group.c24165f29e30909e.1 ~ .5，取第一个能写入测试文件的容器；都没有时回退到本沙盒 Application Support。
 enum DXShared {
-    static let appGroupID = "group.com.qianggou.zhushou.ios"
+    /// 与全能签证书实际授予的 App Group 逐字符一致；末尾保留自定义签名的旧组名作兜底
+    static let candidateGroupIDs: [String] = [
+        "group.c24165f29e30909e.1",
+        "group.c24165f29e30909e.2",
+        "group.c24165f29e30909e.3",
+        "group.c24165f29e30909e.4",
+        "group.c24165f29e30909e.5",
+        "group.com.qianggou.zhushou.ios"
+    ]
     /// 主 App 固定 Bundle ID（扩展进程里 Bundle.main.bundleIdentifier 是扩展 ID，设备码 / 授权不能依赖它）
     static let mainBundleID = "com.qianggou.zhushou.ios"
+    static let legacyGroupID = "group.com.qianggou.zhushou.ios"
 
-    /// 是否真正拿到了 App Group 共享容器
-    static let isAppGroupAvailable: Bool = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) != nil
+    /// 逐个探测：容器存在且能写入 .group-write-test 才算可用（结果只算一次并缓存）
+    private static let activeGroup: (id: String, url: URL)? = {
+        let fm = FileManager.default
+        for id in candidateGroupIDs {
+            guard let url = fm.containerURL(forSecurityApplicationGroupIdentifier: id) else { continue }
+            let probe = url.appendingPathComponent(".group-write-test-\(getpid())")
+            do {
+                try Data("ok".utf8).write(to: probe, options: .atomic)
+                try? fm.removeItem(at: probe)
+                return (id, url)
+            } catch {
+                continue
+            }
+        }
+        return nil
+    }()
+
+    /// 当前实际可用的 App Group ID（不可用时为空串）
+    static var appGroupID: String { activeGroup?.id ?? "" }
+    static var activeGroupID: String? { activeGroup?.id }
+
+    /// 是否真正拿到了可写的 App Group 共享容器
+    static let isAppGroupAvailable: Bool = activeGroup != nil
 
     static let containerURL: URL = {
         let fm = FileManager.default
-        if let group = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
-            return group
+        if let group = activeGroup {
+            return group.url
         }
         // 回退：Application Support/DaXiongShared（同一进程内可读写；扩展进程为各自沙盒）
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
@@ -24,8 +55,30 @@ enum DXShared {
     }()
 
     static let logsDirectory: URL = {
+        let fm = FileManager.default
         let dir = containerURL.appendingPathComponent("SharedLogs", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        // 旧版本日志迁移：从本沙盒回退目录 / 旧共享组目录首次复制到当前容器
+        if activeGroup != nil {
+            var legacyDirs: [URL] = []
+            if let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                legacyDirs.append(base.appendingPathComponent("DaXiongShared/SharedLogs", isDirectory: true))
+            }
+            if let old = fm.containerURL(forSecurityApplicationGroupIdentifier: legacyGroupID),
+               old.path != containerURL.path {
+                legacyDirs.append(old.appendingPathComponent("SharedLogs", isDirectory: true))
+            }
+            for oldDir in legacyDirs {
+                guard let names = try? fm.contentsOfDirectory(atPath: oldDir.path) else { continue }
+                for name in names where name.hasSuffix(".log") {
+                    let dst = dir.appendingPathComponent(name)
+                    let src = oldDir.appendingPathComponent(name)
+                    if !fm.fileExists(atPath: dst.path) {
+                        try? fm.copyItem(at: src, to: dst)
+                    }
+                }
+            }
+        }
         return dir
     }()
 
@@ -35,16 +88,22 @@ enum DXShared {
         return dir
     }()
 
-    static let defaults: UserDefaults = UserDefaults(suiteName: appGroupID) ?? .standard
+    static let defaults: UserDefaults = {
+        if let id = activeGroup?.id, let d = UserDefaults(suiteName: id) {
+            return d
+        }
+        return .standard
+    }()
 
     private static var migrated = false
 
-    /// 把旧版本存在 UserDefaults.standard 的关键配置迁移到共享 UserDefaults（只迁一次，不覆盖已有值）
+    /// 把旧版本存在 UserDefaults.standard（或旧共享组）的关键配置迁移到当前共享 UserDefaults（只迁一次，不覆盖已有值）
     static func migrateIfNeeded() {
         guard !migrated else { return }
         migrated = true
-        guard isAppGroupAvailable, let shared = UserDefaults(suiteName: appGroupID) else { return }
+        guard let activeID = activeGroup?.id, let shared = UserDefaults(suiteName: activeID) else { return }
         let standard = UserDefaults.standard
+        let oldSuite = activeID == legacyGroupID ? nil : UserDefaults(suiteName: legacyGroupID)
         let keys = [
             LicenseConfig.storeKey,
             LicenseConfig.deviceFallbackKey,
@@ -54,8 +113,12 @@ enum DXShared {
             "dx_clock_offset_ms",
         ]
         for k in keys {
-            if shared.object(forKey: k) == nil, let v = standard.object(forKey: k) {
-                shared.set(v, forKey: k)
+            if shared.object(forKey: k) == nil {
+                if let v = standard.object(forKey: k) {
+                    shared.set(v, forKey: k)
+                } else if let v = oldSuite?.object(forKey: k) {
+                    shared.set(v, forKey: k)
+                }
             }
         }
         shared.synchronize()
@@ -64,13 +127,23 @@ enum DXShared {
     static func stateURL(_ name: String) -> URL {
         migrateIfNeeded()
         let url = stateDirectory.appendingPathComponent(name)
-        // 旧版状态在 Documents 下：首次使用时复制到共享目录
+        // 旧版状态在 Documents / 本沙盒回退目录 / 旧共享组：首次使用时复制到当前共享目录
         let fm = FileManager.default
-        if !fm.fileExists(atPath: url.path),
-           let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
-            let old = docs.appendingPathComponent(name)
-            if fm.fileExists(atPath: old.path) {
+        if !fm.fileExists(atPath: url.path) {
+            var candidates: [URL] = []
+            if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+                candidates.append(docs.appendingPathComponent(name))
+            }
+            if let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                candidates.append(base.appendingPathComponent("DaXiongShared/State").appendingPathComponent(name))
+            }
+            if let old = fm.containerURL(forSecurityApplicationGroupIdentifier: legacyGroupID),
+               old.path != containerURL.path {
+                candidates.append(old.appendingPathComponent("State").appendingPathComponent(name))
+            }
+            for old in candidates where fm.fileExists(atPath: old.path) {
                 try? fm.copyItem(at: old, to: url)
+                break
             }
         }
         return url
@@ -115,20 +188,88 @@ enum DXShared {
               let date = attrs[.modificationDate] as? Date else { return "" }
         return String(format: "%.3f-%d", date.timeIntervalSince1970, size)
     }
+
+    // MARK: - 设备端诊断（写进系统日志，便于确认签名是否注入 App Group / 网络扩展权限）
+
+    static var logChannelDescription: String {
+        if let id = activeGroup?.id {
+            return "AppGroup✓(\(id))"
+        }
+        return "AppGroup✗(回退本沙盒)"
+    }
+
+    /// 解析 embedded.mobileprovision 读取真实签名 entitlements
+    static func signingDiagnostics() -> String {
+        let bid = Bundle.main.bundleIdentifier ?? "?"
+        guard let provURL = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: provURL),
+              let text = String(data: data, encoding: .isoLatin1) else {
+            return "签名: bundleID=\(bid) | embedded.mobileprovision 不可读（未签名包或已剥离）"
+        }
+        func arrayStrings(forKey key: String) -> [String] {
+            guard let range = text.range(of: "<key>\(key)</key>") else { return [] }
+            let tail = String(text[range.upperBound...])
+            guard let a = tail.range(of: "<array>"), let b = tail.range(of: "</array>") else { return [] }
+            return String(tail[a.upperBound..<b.lowerBound])
+                .components(separatedBy: "<string>").dropFirst()
+                .compactMap { $0.components(separatedBy: "</string>").first }
+        }
+        func stringValue(forKey key: String) -> String? {
+            guard let range = text.range(of: "<key>\(key)</key>") else { return nil }
+            let tail = String(text[range.upperBound...])
+            guard tail.hasPrefix("<string>") else { return nil }
+            return tail.dropFirst("<string>".count).components(separatedBy: "</string>").first
+        }
+        let groups = arrayStrings(forKey: "com.apple.security.application-groups")
+        let ne = arrayStrings(forKey: "com.apple.developer.networking.networkextension")
+        let team = stringValue(forKey: "com.apple.developer.team-identifier") ?? "?"
+        return "签名: bundleID=\(bid) team=\(team) NE=[\(ne.joined(separator: ","))] AppGroup=[\(groups.joined(separator: ","))]"
+    }
+
+    /// 逐个 App Group 输出 nil / 可写 / 不可写 诊断
+    static func groupProbeDiagnostics() -> String {
+        let fm = FileManager.default
+        return candidateGroupIDs.map { id in
+            guard let url = fm.containerURL(forSecurityApplicationGroupIdentifier: id) else {
+                return "\(id):nil"
+            }
+            let probe = url.appendingPathComponent(".group-diag-\(getpid())")
+            do {
+                try Data("ok".utf8).write(to: probe, options: .atomic)
+                try? fm.removeItem(at: probe)
+                return "\(id):可写"
+            } catch {
+                return "\(id):不可写(\(error.localizedDescription))"
+            }
+        }.joined(separator: " | ")
+    }
 }
 
+#if TUNNEL_EXTENSION
+/// 扩展进程里没有驱动主队列的 RunLoop：核心调度/存储统一隔离到这个独立全局 Actor（协作线程池），
+/// 不依赖主线程；由 TunnelRuntime 的独立 GCD 串行队列定时唤醒。
+@globalActor
+actor DXEngineActor {
+    static let shared = DXEngineActor()
+}
+#endif
+
 /// 隧道接管状态：VPN 隧道扩展连接期间，由扩展进程统一执行定时任务，主 App 不重复启动等待任务。
+#if TUNNEL_EXTENSION
+@DXEngineActor
+#else
 @MainActor
+#endif
 enum DXTunnelMode {
     #if TUNNEL_EXTENSION
     /// 扩展进程自身就是执行者，永远不跳过调度
     static var isTakeover: Bool { false }
     static var isExtension: Bool { true }
     #else
+    /// 主 App：由 DXVPNTunnelManager 在状态变化时更新（避免从调度器反向依赖 @MainActor 管理器）
+    static var takeoverActive = false
     /// 主 App：VPN 开关开启且隧道处于已连接 / 连接中时视为扩展接管
-    static var isTakeover: Bool {
-        DXStore.shared.vpnTunnelEnabled && DXVPNTunnelManager.shared.isTakeoverConnected
-    }
+    static var isTakeover: Bool { takeoverActive }
     static var isExtension: Bool { false }
     #endif
 }

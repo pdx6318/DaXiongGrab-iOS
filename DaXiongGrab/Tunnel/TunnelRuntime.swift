@@ -1,53 +1,108 @@
 import Foundation
 import NetworkExtension
 
+/// 独立 GCD 串行队列定时器（参考工程实测方案）：
+/// 扩展进程没有 UIApplication，DispatchQueue.main / Timer 依赖主 RunLoop 可能永不触发；
+/// 这里用独立串行队列 + DispatchWorkItem.asyncAfter 驱动，完全不依赖 RunLoop。
+final class TunnelTicker {
+    static let shared = TunnelTicker()
+
+    private let queue = DispatchQueue(label: "com.qianggou.zhushou.ios.tunnel.ticker", qos: .utility)
+    private var work: DispatchWorkItem?
+    private var fire: (() -> Void)?
+    private var running = false
+
+    private init() {}
+
+    func start(_ fire: @escaping () -> Void) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.fire = fire
+            guard !self.running else { return }
+            self.running = true
+            self.scheduleNext(after: 0.5)
+        }
+    }
+
+    func stop() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.running = false
+            self.work?.cancel()
+            self.work = nil
+            self.fire = nil
+        }
+    }
+
+    /// 仅在 queue 上调用
+    private func scheduleNext(after delay: TimeInterval) {
+        work?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            self.fire?()
+            guard self.running else { return }
+            self.scheduleNext(after: 1.0)
+        }
+        work = item
+        queue.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+}
+
 /// 隧道扩展进程内的定时任务引擎：
 /// 复用主 App 的全部调度核心（DXScheduler / SLScheduler / DXKeywordAlerts / DXStore / SLStore），
 /// 通过 App Group 共享状态与共享日志与主 App 协同；主 App 被上划关闭后仍持续运行。
-@MainActor
+/// 运行在扩展专用的 DXEngineActor（不依赖主队列 RunLoop），每秒由 TunnelTicker 唤醒一次。
+@DXEngineActor
 final class TunnelRuntime {
     static let shared = TunnelRuntime()
 
-    private var loopTask: Task<Void, Never>?
     private var started = false
     private var lastLicenseActive = true
     private var lastHeartbeatAt: Int64 = 0
+
+    private init() {}
 
     func start() {
         guard !started else { return }
         started = true
         DXShared.migrateIfNeeded()
         let stamp = DXClock.shared.stamp()
-        SharedLog.shared.append(.system, account: "隧道", text: "VPN 隧道扩展启动（App Group 共享容器：\(DXShared.isAppGroupAvailable ? "可用" : "不可用")）", stamp: stamp)
+        SharedLog.shared.append(.system, account: "隧道",
+                                text: "VPN 隧道扩展启动 | PID \(getpid()) | 容器 \(DXShared.activeGroupID ?? "本沙盒回退") | \(DXShared.logChannelDescription)",
+                                stamp: stamp)
+        SharedLog.shared.append(.system, account: "隧道",
+                                text: DXShared.signingDiagnostics(),
+                                stamp: DXClock.shared.stamp())
         if !DXShared.isAppGroupAvailable {
-            SharedLog.shared.append(.system, account: "隧道", text: "⚠ 未获取 App Group 共享容器：隧道进程无法读取主 App 的账号与定时任务（需要签名包含 App Group 权限）", stamp: stamp)
+            SharedLog.shared.append(.system, account: "隧道",
+                                    text: "⚠ 未获取 App Group 共享容器：隧道进程无法读取主 App 的账号与定时任务（需全能签重签时同时授予主 App 与扩展 App Groups）｜探测：\(DXShared.groupProbeDiagnostics())",
+                                    stamp: DXClock.shared.stamp())
         }
         // 触发 Store 初始化（读取共享状态）并启动调度核心
         _ = DXStore.shared
         _ = SLStore.shared
-        _ = LicenseManager.shared.refreshLocalStatus()
+        LicenseManager.shared.start()
         DXScheduler.shared.bootstrap()
         SLScheduler.shared.bootstrap()
         DXKeywordAlerts.shared.bootstrap()
         lastLicenseActive = LicenseManager.shared.status.isActive
-        startLoop()
+        // 独立 GCD 串行队列每秒唤醒（不依赖主 RunLoop）
+        TunnelTicker.shared.start {
+            Task { @DXEngineActor in
+                TunnelRuntime.shared.tick()
+            }
+        }
+        SharedLog.shared.append(.system, account: "隧道",
+                                text: "定时引擎已接管：大熊定时 \(DXStore.shared.jobs.count) 个 · 石榴预约 \(SLStore.shared.grabTasks.count) 个 · 试用 \(SLStore.shared.trialJobs.count) 个 · 授权 \(lastLicenseActive ? "有效" : "失效")",
+                                stamp: DXClock.shared.stamp())
     }
 
     func stop(reason: NEProviderStopReason) {
-        loopTask?.cancel()
-        loopTask = nil
+        TunnelTicker.shared.stop()
         started = false
-        SharedLog.shared.append(.system, account: "隧道", text: "VPN 隧道扩展停止（reason=\(reason.rawValue)），定时任务保留在共享状态中", stamp: DXClock.shared.stamp())
-    }
-
-    private func startLoop() {
-        loopTask?.cancel()
-        loopTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                self?.tick()
-            }
-        }
+        SharedLog.shared.append(.system, account: "隧道",
+                                text: "VPN 隧道扩展停止（reason=\(reason.rawValue)），定时任务保留在共享状态中",
+                                stamp: DXClock.shared.stamp())
     }
 
     /// 供主 App 消息触发立即对齐

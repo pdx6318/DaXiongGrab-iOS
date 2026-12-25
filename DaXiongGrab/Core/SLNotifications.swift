@@ -16,7 +16,11 @@ struct SLNotificationTarget {
     let kind: String
 }
 
+#if TUNNEL_EXTENSION
+@DXEngineActor
+#else
 @MainActor
+#endif
 final class SLPendingRouter {
     static let shared = SLPendingRouter()
     private var pending: SLNotificationTarget?
@@ -35,7 +39,11 @@ final class SLPendingRouter {
 
 /// 石榴模块本地通知：0元抢购成功（立即文字 + 补商品大图）、待提交订单带图提醒、定时申请结果。
 /// 所有通知都附带打包的 `dx_notify_icon.png`（已替换为新图标）。
+#if TUNNEL_EXTENSION
+@DXEngineActor
+#else
 @MainActor
+#endif
 final class SLNotifications {
     static let shared = SLNotifications()
     private let center = UNUserNotificationCenter.current()
@@ -97,9 +105,15 @@ final class SLNotifications {
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { [weak self] error in
             if let tmp = tmpIcon { try? FileManager.default.removeItem(at: tmp) }
             if error != nil {
+                #if TUNNEL_EXTENSION
+                Task { @DXEngineActor in
+                    self?.center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+                }
+                #else
                 Task { @MainActor in
                     self?.center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
                 }
+                #endif
             }
         }
         // 异步补商品大图（只更新内容，不阻塞立即提醒）
@@ -139,9 +153,15 @@ final class SLNotifications {
         center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { [weak self] error in
             if let tmp = tmpIcon { try? FileManager.default.removeItem(at: tmp) }
             if error != nil {
+                #if TUNNEL_EXTENSION
+                Task { @DXEngineActor in
+                    self?.center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+                }
+                #else
                 Task { @MainActor in
                     self?.center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
                 }
+                #endif
             }
         }
         if !order.img.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

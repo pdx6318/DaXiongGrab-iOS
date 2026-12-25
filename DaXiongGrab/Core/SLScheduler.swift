@@ -14,7 +14,11 @@ final class SLPrewarmBox {
 /// 石榴模块调度中心：0元抢购预约（预热 9 秒 / 提前 13 秒唤醒 / 冷却重试 / 迟到宽限 3 秒）、
 /// 立即抢购、试用申请与定时重试（0:01 / X:01）、待提交订单巡检（8:25–21:25 每小时 25 分）、自动重登。
 /// 所有时间统一使用服务器时钟域（DXClock）；等待使用单调时钟，保证准点。
+#if TUNNEL_EXTENSION
+@DXEngineActor
+#else
 @MainActor
+#endif
 @Observable
 final class SLScheduler {
     static let shared = SLScheduler()

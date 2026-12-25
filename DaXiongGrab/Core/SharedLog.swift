@@ -5,7 +5,9 @@ import Darwin
 /// - 大熊运行日志（dx_run.log）
 /// - 石榴运行日志（sl_run.log）
 /// - 系统日志（system.log）
-/// 行格式：`时间戳\t账号\t内容`（换行 / 制表符会被替换为空格），逐行追加写入；单文件超过上限自动裁剪最旧部分。
+/// 行格式：`时间戳\t账号\t内容`（换行 / 制表符会被替换为空格）。
+/// 写并发采用参考工程实测的 NSFileCoordinator(.forMerging) + FileHandle seekToEndOfFile 追加；
+/// 已有文件绝不用 atomically 整文件覆盖（否则会吞掉另一进程刚追加的日志），只有文件不存在时才原子创建。
 enum SharedLogChannel: String, CaseIterable {
     case dxRun = "dx_run"
     case slRun = "sl_run"
@@ -47,7 +49,7 @@ struct SharedLogEntry {
     let text: String
 }
 
-/// 共享日志存储（跨进程文件锁 + 追加写 + 自动裁剪）
+/// 共享日志存储（NSFileCoordinator 跨进程协调追加 + 自动裁剪）
 final class SharedLog: @unchecked Sendable {
     static let shared = SharedLog()
 
@@ -63,27 +65,38 @@ final class SharedLog: @unchecked Sendable {
         directoryURL.appendingPathComponent(channel.fileName)
     }
 
-    private var lockURL: URL {
-        directoryURL.appendingPathComponent(".sharedlog.lock")
-    }
-
     private func ensureDirectory() {
         if !fm.fileExists(atPath: directoryURL.path) {
             try? fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
         }
     }
 
-    private func withLock<T>(_ body: () -> T) -> T {
-        ensureDirectory()
-        let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o644)
-        if fd >= 0 { flock(fd, LOCK_EX) }
-        defer {
-            if fd >= 0 {
-                flock(fd, LOCK_UN)
-                close(fd)
-            }
+    /// 与主 App / 扩展另一个进程协调写同一个共享日志文件；
+    /// 协调失败（极少见）退化为直接追加，保证不丢日志。
+    private func coordinatedWrite(to url: URL, _ body: (URL) -> Void) {
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        var coordError: NSError?
+        coordinator.coordinate(writingItemAt: url, options: [.forMerging], error: &coordError) { absURL in
+            body(absURL)
         }
-        return body()
+        if coordError != nil {
+            body(url)
+        }
+    }
+
+    /// 仅当文件不存在时原子创建；已存在时用 FileHandle 定位到末尾追加（不覆盖已有内容）
+    private func appendRaw(_ data: Data, to target: URL) {
+        if !fm.fileExists(atPath: target.path) {
+            try? data.write(to: target, options: .atomic)
+            return
+        }
+        if let handle = try? FileHandle(forWritingTo: target) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else if let old = try? Data(contentsOf: target) {
+            try? (old + data).write(to: target, options: .atomic)
+        }
     }
 
     static func sanitize(_ raw: String) -> String {
@@ -104,25 +117,18 @@ final class SharedLog: @unchecked Sendable {
         stampLock.unlock()
     }
 
-    /// 追加一行（线程安全 + 跨进程文件锁）
+    /// 追加一行（进程内串行队列 + 跨进程 NSFileCoordinator 协调追加）
     func append(_ channel: SharedLogChannel, account: String, text: String, stamp: String) {
         let line = "\(Self.sanitize(stamp))\t\(Self.sanitize(account))\t\(Self.sanitize(text))\n"
         guard let data = line.data(using: .utf8) else { return }
         ioQueue.sync {
-            _ = withLock {
-                ensureDirectory()
-                let url = fileURL(channel)
-                if !fm.fileExists(atPath: url.path) {
-                    fm.createFile(atPath: url.path, contents: nil)
-                }
-                if let fh = try? FileHandle(forWritingTo: url) {
-                    defer { try? fh.close() }
-                    _ = try? fh.seekToEnd()
-                    try? fh.write(contentsOf: data)
-                }
-                trimIfNeeded(channel)
+            ensureDirectory()
+            let url = fileURL(channel)
+            coordinatedWrite(to: url) { target in
+                appendRaw(data, to: target)
+                trimIfNeeded(channel, url: target)
             }
-            setLocalStamp(channel, DXShared.fileStamp(fileURL(channel)))
+            setLocalStamp(channel, DXShared.fileStamp(url))
         }
     }
 
@@ -130,26 +136,26 @@ final class SharedLog: @unchecked Sendable {
     func seedIfEmpty(_ channel: SharedLogChannel, entries: [SharedLogEntry]) {
         guard !entries.isEmpty else { return }
         ioQueue.sync {
-            _ = withLock {
-                ensureDirectory()
-                let url = fileURL(channel)
-                let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+            ensureDirectory()
+            let url = fileURL(channel)
+            coordinatedWrite(to: url) { target in
+                let size = (try? fm.attributesOfItem(atPath: target.path)[.size] as? NSNumber)?.intValue ?? 0
                 guard size == 0 else { return }
                 var out = ""
                 for e in entries {
                     out += "\(Self.sanitize(e.stamp))\t\(Self.sanitize(e.account))\t\(Self.sanitize(e.text))\n"
                 }
                 if let data = out.data(using: .utf8) {
-                    try? data.write(to: url, options: .atomic)
+                    try? data.write(to: target, options: .atomic)
                 }
-                trimIfNeeded(channel)
+                trimIfNeeded(channel, url: target)
             }
-            setLocalStamp(channel, DXShared.fileStamp(fileURL(channel)))
+            setLocalStamp(channel, DXShared.fileStamp(url))
         }
     }
 
-    private func trimIfNeeded(_ channel: SharedLogChannel) {
-        let url = fileURL(channel)
+    /// 调用方必须已处于 NSFileCoordinator 写协调块内
+    private func trimIfNeeded(_ channel: SharedLogChannel, url: URL) {
         guard let attrs = try? fm.attributesOfItem(atPath: url.path),
               let size = (attrs[.size] as? NSNumber)?.intValue,
               size > channel.maxBytes,
@@ -175,7 +181,6 @@ final class SharedLog: @unchecked Sendable {
                 try fm.moveItem(at: tmp, to: url)
             }
         } catch {
-            // 回退：直接覆盖（仍持有跨进程锁）
             try? tail.write(to: url, options: .atomic)
             try? fm.removeItem(at: tmp)
         }
@@ -222,12 +227,12 @@ final class SharedLog: @unchecked Sendable {
 
     func clear(_ channel: SharedLogChannel) {
         ioQueue.sync {
-            _ = withLock {
-                ensureDirectory()
-                let url = fileURL(channel)
-                try? Data().write(to: url, options: .atomic)
+            ensureDirectory()
+            let url = fileURL(channel)
+            coordinatedWrite(to: url) { target in
+                try? Data().write(to: target, options: .atomic)
             }
-            setLocalStamp(channel, DXShared.fileStamp(fileURL(channel)))
+            setLocalStamp(channel, DXShared.fileStamp(url))
         }
     }
 
