@@ -110,13 +110,17 @@ struct KeywordAlertView: View {
         }
     }
 
-    /// 从「VPN 通道已关闭」通知进入：展开、高亮并等待设置页真正显示后再滚动到「后台保活（三选一）」开关
+    /// 从「VPN 通道已关闭」通知进入：展开、高亮并等待设置页真正显示后再滚动到「后台保活（三选一）」开关，
+    /// 同时自动重新开启 VPN 通道定时任务（开关状态跟随实际运行状态）
     @MainActor
     private func focusKeepAliveDeepLink(proxy: ScrollViewProxy) {
         guard deepLink.takeKeepAliveFocus() else { return }
         withAnimation(.easeInOut(duration: 0.2)) {
             keepAliveExpanded = true
             highlightKeepAlive = true
+        }
+        Task { @MainActor in
+            await DXVPNTunnelManager.shared.reenableFromNotification()
         }
         Task { @MainActor in
             // 等待根标签页切换到「设置」并完成展开布局后再定位，随后再补一次滚动确保停在开关处
@@ -1075,7 +1079,7 @@ struct KeywordAlertView: View {
                                  state: current == .vpn ? (vpn.busy ? "正在处理…" : vpn.statusText) : "已关闭",
                                  ok: current == .vpn && vpn.status == .connected,
                                  toggle: Binding(
-                                    get: { current == .vpn },
+                                    get: { current == .vpn && (vpn.isTakeoverConnected || vpn.busy) },
                                     set: { on in
                                         Task { await DXKeepAlive.selectChannel(on ? .vpn : .off) }
                                     }

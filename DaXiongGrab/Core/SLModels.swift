@@ -156,10 +156,23 @@ struct SLGrabTask: Codable, Identifiable, Equatable {
     }
 }
 
+/// 批量申请粘贴的账号（不写入 App 账号列表，随定时任务一并保存）
+struct SLTrialBatchAccount: Codable, Equatable, Sendable {
+    var name: String = ""
+    var serverId: Int64 = 0
+    var session: String = ""
+
+    var label: String {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return n.isEmpty ? "ID \(serverId)" : "\(n)（\(serverId)）"
+    }
+}
+
 /// 定时申请任务（按商品聚合，同商品只保留一条，多账号合并）
 struct SLTrialJob: Codable, Identifiable, Equatable {
     var activityId: Int64 = 0
     var accountIDs: [UUID] = []
+    var batchAccounts: [SLTrialBatchAccount]? = nil
     var title: String = ""
     var img: String = ""
     var platform: String = ""

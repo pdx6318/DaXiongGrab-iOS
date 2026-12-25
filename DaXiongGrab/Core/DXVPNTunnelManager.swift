@@ -80,6 +80,7 @@ final class DXVPNTunnelManager {
 
     /// App 启动 / 回到前台时同步系统 VPN 配置状态
     func syncFromPreferences() async {
+        guard !busy else { return }
         DXShared.migrateIfNeeded()
         do {
             let all = try await NETunnelProviderManager.loadAllFromPreferences()
@@ -99,6 +100,15 @@ final class DXVPNTunnelManager {
         refreshStatus()
         await applyTunnelMode()
         startPollIfNeeded()
+    }
+
+    /// 点击「VPN 通道已关闭」通知进入保活设置后调用：自动重新开启 VPN 通道定时任务，
+    /// 状态由实际连接状态驱动（连接中 → 运行中；失败则开关跟随变回关闭）
+    func reenableFromNotification() async {
+        guard !busy else { return }
+        await syncFromPreferences()
+        guard !isTakeoverConnected else { return }
+        await DXKeepAlive.selectChannel(.vpn)
     }
 
     private func startPollIfNeeded() {
@@ -333,9 +343,15 @@ final class DXVPNTunnelManager {
         let enabled = DXStore.shared.vpnTunnelEnabled
         let takeover = enabled && isTakeoverConnected
         DXTunnelMode.takeoverActive = takeover
-        if hadConnected && enabled && !isTakeoverConnected &&
-            (status == .disconnected || status == .invalid) && !busy {
-            notifyVPNDisabledIfNeeded()
+        if enabled && !busy && !isTakeoverConnected &&
+            (status == .disconnected || status == .invalid) {
+            if hadConnected {
+                notifyVPNDisabledIfNeeded()
+            }
+            // 通道实际未运行：开关状态跟随实际状态变回关闭，避免开关显示开启但 VPN 实际断开
+            DXStore.shared.vpnTunnelEnabled = false
+            DXStore.shared.save()
+            DXStore.shared.logSystem("隧道", "VPN 通道当前未运行，保活开关已同步为关闭")
         }
         if takeover != lastTakeover {
             lastTakeover = takeover

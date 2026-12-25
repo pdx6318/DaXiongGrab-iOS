@@ -560,6 +560,38 @@ final class SLScheduler {
         return count
     }
 
+    /// 批量申请：把「今日名额已满但有库存」的商品直接加入 0 点定时申请（支持 App 账号与粘贴的批量账号）。
+    /// 返回值：加入的账号任务条数（商品数 × 账号数）。
+    @discardableResult
+    func scheduleBatchAtMidnight(products: [SLTrialProduct], accounts: [SLBatchAccount], targetAt: Int64) -> Int {
+        let store = SLStore.shared
+        guard targetAt > 0, !accounts.isEmpty, !products.isEmpty else { return 0 }
+        var jobs = 0
+        var createdAny = false
+        for product in products {
+            for acc in accounts {
+                if let app = store.accounts.first(where: { $0.serverId == acc.serverId && $0.hasSession }) {
+                    let created = store.upsertTrialJob(accountID: app.id, product: product, targetAt: targetAt, lastMsg: "今日名额已满，0点申请")
+                    if created { createdAny = true }
+                } else {
+                    let batch = SLTrialBatchAccount(name: acc.name,
+                                                    serverId: acc.serverId,
+                                                    session: acc.session.isEmpty ? SLBatchAccountParser.dummySession() : acc.session)
+                    let created = store.upsertBatchTrialJob(batch: batch, product: product, targetAt: targetAt, lastMsg: "今日名额已满，0点申请")
+                    if created { createdAny = true }
+                }
+                jobs += 1
+            }
+            if let job = store.trialJob(product.id) { startTrialWaitTask(job: job) }
+        }
+        if jobs > 0 {
+            let action = createdAny ? "已加入" : "已更新"
+            store.log("石榴", "⏰ \(products.count) 个今日名额已满但有库存的商品\(action) 0 点定时申请：将于 \(SLConfig.fullDateTime(targetAt)) 自动申请（\(accounts.count) 个账号）")
+        }
+        syncKeepAlive()
+        return jobs
+    }
+
     func cancelTrialJob(_ activityId: Int64) {
         let store = SLStore.shared
         guard let job = store.trialJob(activityId) else { return }
@@ -755,6 +787,7 @@ final class SLScheduler {
         var rescheduled = 0
         var failed = 0
         var keep: [UUID] = []
+        var keepBatch: [SLTrialBatchAccount] = []
         var nextTarget: Int64 = 0
         var nextMsg = ""
         let product = SLTrialProduct(id: job.activityId, title: job.title, img: job.img, platform: job.platform,
@@ -770,6 +803,12 @@ final class SLScheduler {
             if !acc0.hasSession {
                 failed += 1
                 store.log(name, "✗ 「\(title)」账号缺少 Cookie，已移出该商品定时")
+                continue
+            }
+            // 逐账号校验是否已申请过（order_trial_id 按账号区分）
+            let pre = await SLAPI.fetchActivityDetail(session: acc0.session, userId: acc0.serverId, activityId: job.activityId)
+            if pre.ok && pre.orderTrialId > 0 {
+                store.log(name, "— 「\(title)」已申请过，跳过定时申请")
                 continue
             }
             let r = await applyOnce(accountID: aid, product: product)
@@ -793,14 +832,50 @@ final class SLScheduler {
             }
         }
 
-        if !keep.isEmpty {
+        // 批量申请页粘贴的账号（不依赖 App 账号列表）
+        for batch in job.batchAccounts ?? [] {
+            let label = "\(batch.name.isEmpty ? "ID\(batch.serverId)" : batch.name)(\(batch.serverId))"
+            if batch.serverId <= 0 || batch.session.isEmpty {
+                failed += 1
+                store.log("石榴", "✗ 「\(title)」批量账号 \(label) 缺少用户 ID 或会话，已移出该商品定时")
+                continue
+            }
+            let pre = await SLAPI.fetchActivityDetail(session: batch.session, userId: batch.serverId, activityId: job.activityId)
+            if pre.ok && pre.orderTrialId > 0 {
+                store.log("批量", "ID \(job.activityId) \(label) — 已申请过，跳过定时申请")
+                continue
+            }
+            let r = await SLAPI.apply(session: batch.session, accountId: batch.serverId, activityId: job.activityId)
+            switch r.outcome {
+            case .success:
+                success += 1
+                store.log("批量", "ID \(job.activityId) \(label) ✓ 0 点定时申请成功\(r.msg.isEmpty ? "" : "：\(r.msg)")")
+            case .midnight:
+                rescheduled += 1
+                keepBatch.append(batch)
+                let nt = retryAt(msg: r.msg, now: DXClock.nowServerMs())
+                nextTarget = nt
+                nextMsg = r.msg
+                store.log("批量", "⏰ ID \(job.activityId) \(label) 提示需定时再来：\(r.msg) → 定时 \(SLConfig.fullDateTime(nt))")
+            case .authExpired:
+                failed += 1
+                store.log("批量", "ID \(job.activityId) \(label) ✗ 登录失效：\(r.msg)")
+            case .failed:
+                failed += 1
+                store.log("批量", "ID \(job.activityId) \(label) ✗ 申请失败：\(r.brief)")
+            }
+        }
+
+        if !keep.isEmpty || !keepBatch.isEmpty {
             if let idx = store.trialJobs.firstIndex(where: { $0.activityId == activityId }) {
                 store.trialJobs[idx].accountIDs = keep
+                store.trialJobs[idx].batchAccounts = keepBatch.isEmpty ? nil : keepBatch
                 if nextTarget > 0 { store.trialJobs[idx].targetAt = nextTarget }
                 store.trialJobs[idx].lastMsg = nextMsg
                 store.save()
                 let updated = store.trialJobs[idx]
-                store.log("石榴", "　↳ 「\(title)」还有 \(keep.count) 个账号需再次定时：\(SLConfig.dateTime(updated.targetAt))")
+                let totalKeep = keep.count + keepBatch.count
+                store.log("石榴", "　↳ 「\(title)」还有 \(totalKeep) 个账号需再次定时：\(SLConfig.dateTime(updated.targetAt))")
                 if updated.targetAt > DXClock.nowServerMs() { startTrialWaitTask(job: updated) }
             }
         } else {

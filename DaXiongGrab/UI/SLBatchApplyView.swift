@@ -6,7 +6,7 @@ private enum SLBatchScopeMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .catalog: return "缓存全部商品"
+        case .catalog: return "试用专区全部商品"
         case .range: return "起始 ID 扫描"
         }
     }
@@ -72,10 +72,12 @@ struct SLBatchApplyView: View {
     private var scopeSubtitle: String {
         if refreshing { return "刷新缓存中…" }
         if filtering { return filterStatus.isEmpty ? "过滤中…" : filterStatus }
+        if running { return actionSubtitle.isEmpty ? "运行中…" : "运行中 · \(actionSubtitle)" }
         switch mode {
         case .catalog:
             let able = lastFilter?.eligible.count ?? 0
-            return "缓存 \(store.catalogIDs.count) 件 · 可申请 \(able) 个"
+            let timed = lastFilter?.midnight.count ?? 0
+            return "缓存 \(store.catalogIDs.count) 件 · 可申请 \(able) 个" + (timed > 0 ? " · 可定时 \(timed) 个" : "")
         case .range:
             return "起始 \(startIDText.isEmpty ? "-" : startIDText) · 扫描 \(countText) 个"
         }
@@ -84,7 +86,11 @@ struct SLBatchApplyView: View {
     private var actionSubtitle: String {
         if running { return "运行中…" }
         guard summary.scanned > 0 else { return "" }
-        return "可申请 \(summary.eligible) · 成功 \(summary.succeeded) · 失败 \(summary.failed)"
+        var parts = ["可申请 \(summary.eligible)", "成功 \(summary.succeeded)"]
+        if summary.scheduled > 0 { parts.insert("0点定时 \(summary.scheduled)", at: 1) }
+        if summary.alreadyApplied > 0 { parts.append("已申请跳过 \(summary.alreadyApplied)") }
+        parts.append("失败 \(summary.failed)")
+        return parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -94,7 +100,6 @@ struct SLBatchApplyView: View {
                 scopeCard
                 keywordCard
                 accountCard
-                actionCard
                 logCard
             }
             .padding()
@@ -122,7 +127,7 @@ struct SLBatchApplyView: View {
         if store.catalogUpdatedAt > 0 {
             return "缓存 \(store.catalogIDs.count) 件 · 更新于 \(SLConfig.clock(store.catalogUpdatedAt))"
         }
-        return "尚未缓存，点「刷新」读取试用与 0 元全部商品"
+        return "尚未缓存，点「刷新缓存」读取试用专区全部商品"
     }
 
     // MARK: - 折叠栏目
@@ -131,7 +136,7 @@ struct SLBatchApplyView: View {
         VStack(alignment: .leading, spacing: 8) {
             BatchSectionHeader(title: "隐藏功能 · 批量试用申请", subtitle: "", collapsed: $introCollapsed)
             if !introCollapsed {
-                Text("「缓存全部商品」会读取试用专区与 0 元全部商品，按价格、屏蔽词、库存、试用名额与是否已申请过滤出可申请商品，再一键批量提交给所选账号；也可以切回「起始 ID 扫描」逐个检查。全过程写入石榴运行日志。")
+                Text("只读取试用专区全部商品，按价格、屏蔽词、库存、试用名额过滤：可立即申请的直接批量提交（每个账号单独校验是否已申请过）；今日名额已满但有库存的商品会直接加入 0 点定时申请。也可以切回「起始 ID 扫描」逐个检查。全过程写入石榴运行日志。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -221,11 +226,16 @@ struct SLBatchApplyView: View {
                         }
                     }
 
-                    if let f = lastFilter, !f.eligible.isEmpty {
-                        FilterEligiblePreview(items: f.eligible)
+                    if let f = lastFilter {
+                        if !f.eligible.isEmpty {
+                            FilterEligiblePreview(title: "可立即申请", items: f.eligible)
+                        }
+                        if !f.midnight.isEmpty {
+                            FilterEligiblePreview(title: "今日名额已满但有库存 · 一键申请时直接加入 0 点定时", items: f.midnight)
+                        }
                     }
 
-                    Text("无需填写起始 ID：直接读取试用与 0 元全部商品，按标题屏蔽词、最低价、库存、名额与是否已申请过滤；标题包含任一屏蔽词即跳过。默认屏蔽词已按参考脚本全部加入，可在下方「关键词屏蔽」里折叠查看或增删。")
+                    Text("无需填写起始 ID：只读取试用专区全部商品，按标题屏蔽词、最低价、库存、试用名额过滤；已申请过按每个账号单独校验，今日名额已满但有库存的直接加入 0 点定时申请。默认屏蔽词已按参考脚本全部加入，可在下方「关键词屏蔽」里折叠查看或增删。")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textHint)
                         .fixedSize(horizontal: false, vertical: true)
@@ -272,7 +282,55 @@ struct SLBatchApplyView: View {
                                 .disabled(running)
                         }
                     }
-                    Text("共扫描设定个数的活动 ID；价格低于下限、屏蔽命中、库存为 0、非试用或已申请过的会自动跳过。")
+                    Text("共扫描设定个数的活动 ID；价格低于下限、屏蔽命中、库存为 0、非试用会自动跳过；今日名额已满但有库存的会提示可 0 点定时。")
+                        .font(.caption2)
+                        .foregroundStyle(AppTheme.textHint)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Divider().overlay(AppTheme.inputStroke)
+
+                // 一键批量申请操作区（原独立栏目，现放到申请范围里）
+                if !formError.isEmpty {
+                    Text(formError)
+                        .font(.caption)
+                        .foregroundStyle(AppTheme.state("error"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
+                    if running {
+                        Button {
+                            workTask?.cancel()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "stop.circle.fill")
+                                Text("停止申请")
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(DXOutlineButton())
+                    } else {
+                        Button {
+                            start()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "paperplane.fill")
+                                Text(mode == .catalog ? "一键批量申请" : "开始批量申请")
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(DXPrimaryButton())
+                        .disabled(refreshing || filtering)
+                    }
+                }
+                if running || summary.scanned > 0 {
+                    Text("扫描 \(summary.scanned) 个 · 可申请 \(summary.eligible) 个\(summary.scheduled > 0 ? " · 0点定时 \(summary.scheduled) 个" : "") · 成功 \(summary.succeeded) 次\(summary.alreadyApplied > 0 ? " · 已申请过跳过 \(summary.alreadyApplied) 次" : "") · 失败 \(summary.failed) 次\(summary.cancelled ? " · 已停止" : "")")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(AppTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if mode == .catalog {
+                    Text(running ? "正在刷新试用专区 → 过滤可申请 → 名额已满有库存的直接 0 点定时 → 逐账号校验并批量提交；可随时停止。" : "点击后会先刷新试用专区并过滤：可立即申请的按设定数量提交给所选账号（逐账号跳过已申请过的），今日名额已满但有库存的直接加入 0 点定时申请。")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textHint)
                         .fixedSize(horizontal: false, vertical: true)
@@ -434,60 +492,6 @@ struct SLBatchApplyView: View {
         .dxCard()
     }
 
-    private var actionCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            BatchSectionHeader(title: "一键批量申请",
-                               subtitle: actionSubtitle,
-                               collapsed: $actionCollapsed)
-            if !actionCollapsed {
-                if !formError.isEmpty {
-                    Text(formError)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.state("error"))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 10) {
-                    if running {
-                        Button {
-                            workTask?.cancel()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "stop.circle.fill")
-                                Text("停止申请")
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(DXOutlineButton())
-                    } else {
-                        Button {
-                            start()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "paperplane.fill")
-                                Text(mode == .catalog ? "一键申请全部可申请商品" : "开始批量申请")
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(DXPrimaryButton())
-                        .disabled(refreshing || filtering)
-                    }
-                }
-                if running || summary.scanned > 0 {
-                    Text("扫描 \(summary.scanned) 个 · 可申请 \(summary.eligible) 个 · 成功 \(summary.succeeded) 次 · 失败 \(summary.failed) 次\(summary.cancelled ? " · 已停止" : "")")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(AppTheme.textSecondary)
-                }
-                if mode == .catalog {
-                    Text(running ? "正在刷新列表 → 过滤可申请 → 批量提交；可随时停止。" : "点击后会先刷新缓存并过滤出当前可申请商品，再按设定数量批量提交给所选账号。")
-                        .font(.caption2)
-                        .foregroundStyle(AppTheme.textHint)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .dxCard()
-    }
-
     private var logCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -554,11 +558,10 @@ struct SLBatchApplyView: View {
             }
             self.store.replaceCatalogIDs(fetch.items.map { $0.id })
             self.startIDText = String(self.store.newestCatalogID)
-            let trial = fetch.items.filter { $0.fromTrial }.count
-            var hint = "已缓存全部商品 \(fetch.items.count) 件（试用 \(trial) · 0元 \(fetch.items.count - trial)）· \(SLConfig.clock(self.store.catalogUpdatedAt))"
+            var hint = "已缓存试用专区全部商品 \(fetch.items.count) 件 · \(SLConfig.clock(self.store.catalogUpdatedAt))"
             if !fetch.warnings.isEmpty { hint += "；部分失败：\(fetch.warnings.joined(separator: "；"))" }
             self.catalogHint = hint
-            self.store.log("批量", "刷新全部商品缓存：试用 \(trial) 件、0元 \(fetch.items.count - trial) 件，共 \(fetch.items.count) 件")
+            self.store.log("批量", "刷新试用专区缓存：共 \(fetch.items.count) 件")
         }
     }
 
@@ -577,7 +580,7 @@ struct SLBatchApplyView: View {
         let kws = SLBatchAccountParser.splitKeywords(keywordsText)
         filtering = true
         lastFilter = nil
-        filterStatus = "读取全部商品列表…"
+        filterStatus = "读取试用专区商品列表…"
         filterTask = Task { @MainActor in
             defer { self.filtering = false }
             let fetch = await SLBatchCatalogFetcher.fetchAll(session: probe.session, userId: probe.serverId)
@@ -613,6 +616,12 @@ struct SLBatchApplyView: View {
             }
             if result.eligible.count > 30 {
                 self.store.log("批量", "…共 \(result.eligible.count) 个可申请商品（日志仅列前 30 个）")
+            }
+            for e in result.midnight.prefix(30) {
+                self.store.log("批量", "可 0 点定时 ID \(e.activityId) 《\(e.title)》 \(e.priceText)")
+            }
+            if result.midnight.count > 30 {
+                self.store.log("批量", "…共 \(result.midnight.count) 个可 0 点定时商品（日志仅列前 30 个）")
             }
         }
     }
@@ -651,8 +660,8 @@ struct SLBatchApplyView: View {
             running = true
             summary = SLBatchSummary()
             lastFilter = nil
-            filterStatus = "准备读取全部商品…"
-            store.log("批量", "一键申请开始：缓存全部商品过滤\(maxApply > 0 ? "，最多申请 \(maxApply) 个" : "，全部可申请")；最低价 ¥\(Int(price))，屏蔽词 \(kws.count) 个，账号 \(accounts.count) 个")
+            filterStatus = "准备读取试用专区商品…"
+            store.log("批量", "一键申请开始：读取试用专区全部商品过滤\(maxApply > 0 ? "，最多申请 \(maxApply) 个" : "，全部可申请")；最低价 ¥\(Int(price))，屏蔽词 \(kws.count) 个，账号 \(accounts.count) 个")
             workTask = Task { @MainActor in
                 let result = await SLBatchEngine.runCatalog(
                     accounts: accounts,
@@ -668,16 +677,24 @@ struct SLBatchApplyView: View {
                         self.startIDText = String(self.store.newestCatalogID)
                         self.catalogHint = "缓存 \(ids.count) 件 · 更新于 \(SLConfig.clock(self.store.catalogUpdatedAt))"
                     },
+                    onScheduleMidnight: { items in
+                        let targetAt = SLConfig.nextHourApplyAt(nowMs: DXClock.nowServerMs(), hour: 0, minute: 0, second: 0)
+                        let products = items.map { e in
+                            SLTrialProduct(id: e.activityId, title: e.title, img: e.img, platform: e.platform,
+                                           uPrice: "", rPayment: e.price, stock: 0, state: 0, type: 0)
+                        }
+                        return SLScheduler.shared.scheduleBatchAtMidnight(products: products, accounts: accounts, targetAt: targetAt)
+                    },
                     log: { account, text in
                         self.store.log(account, text)
                     }
                 )
                 self.summary = result
                 self.running = false
-                self.filterStatus = result.scanned > 0
-                    ? "本次过滤 \(result.scanned) 件，可申请 \(result.eligible) 个"
-                    : ""
-                self.store.log("批量", "结束：扫描 \(result.scanned) 个，可申请 \(result.eligible) 个，成功 \(result.succeeded) 次，失败 \(result.failed) 次\(result.cancelled ? "（已手动停止）" : "")")
+                var statusLine = "本次过滤 \(result.scanned) 件，可申请 \(result.eligible) 个"
+                if result.scheduled > 0 { statusLine += "，0 点定时 \(result.scheduled) 个" }
+                self.filterStatus = result.scanned > 0 ? statusLine : ""
+                self.store.log("批量", "结束：扫描 \(result.scanned) 个，可申请 \(result.eligible) 个，0 点定时 \(result.scheduled) 个，成功 \(result.succeeded) 次，已申请过跳过 \(result.alreadyApplied) 次，失败 \(result.failed) 次\(result.cancelled ? "（已手动停止）" : "")")
             }
 
         case .range:
@@ -744,12 +761,16 @@ private struct BatchSectionHeader: View {
     }
 }
 
-/// 过滤结果预览（最多展示 5 个可申请商品）
+/// 过滤结果预览（最多展示 5 个商品）
 private struct FilterEligiblePreview: View {
+    let title: String
     let items: [SLBatchEligible]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
+            Text("\(title)（\(items.count)）")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(AppTheme.textSecondary)
             ForEach(items.prefix(5)) { e in
                 Text("• ID \(e.activityId) 《\(e.title)》 \(e.priceText)")
                     .font(.caption2)
@@ -757,7 +778,7 @@ private struct FilterEligiblePreview: View {
                     .lineLimit(1)
             }
             if items.count > 5 {
-                Text("… 共 \(items.count) 个可申请（日志中列出前 30 个）")
+                Text("… 共 \(items.count) 个（日志中列出前 30 个）")
                     .font(.caption2)
                     .foregroundStyle(AppTheme.textHint)
             }

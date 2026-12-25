@@ -296,6 +296,35 @@ final class SLStore {
         return true
     }
 
+    /// 把粘贴的批量账号加入某商品的定时申请（同商品同用户 ID 只保留一条，多账号合并）。返回是否新建了任务
+    @discardableResult
+    func upsertBatchTrialJob(batch: SLTrialBatchAccount, product: SLTrialProduct, targetAt: Int64, lastMsg: String) -> Bool {
+        let title = product.displayTitle
+        let price = product.rPayment.isEmpty ? product.uPrice : product.rPayment
+        if let idx = trialJobs.firstIndex(where: { $0.activityId == product.id }) {
+            var list = trialJobs[idx].batchAccounts ?? []
+            if let i = list.firstIndex(where: { $0.serverId == batch.serverId }) {
+                list[i] = batch
+            } else {
+                list.append(batch)
+            }
+            trialJobs[idx].batchAccounts = list
+            trialJobs[idx].targetAt = targetAt
+            trialJobs[idx].lastMsg = lastMsg
+            if trialJobs[idx].title.isEmpty { trialJobs[idx].title = title }
+            if trialJobs[idx].img.isEmpty { trialJobs[idx].img = product.img }
+            if trialJobs[idx].platform.isEmpty { trialJobs[idx].platform = product.platform }
+            if trialJobs[idx].price.isEmpty { trialJobs[idx].price = price }
+            save()
+            return false
+        }
+        let job = SLTrialJob(activityId: product.id, accountIDs: [], batchAccounts: [batch], title: title, img: product.img,
+                             platform: product.platform, price: price, targetAt: targetAt, lastMsg: lastMsg)
+        trialJobs.append(job)
+        save()
+        return true
+    }
+
     func removeTrialJob(_ activityId: Int64) {
         trialJobs.removeAll { $0.activityId == activityId }
         save()

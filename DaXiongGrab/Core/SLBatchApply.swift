@@ -2,8 +2,10 @@ import Foundation
 
 /// 隐藏功能：石榴批量试用申请
 /// 支持两种模式：
-/// 1) 缓存全部商品：读取试用 + 0 元全部商品，按关键词 / 价格 / 库存 / 名额 / 已申请等规则过滤，再一键批量提交；
+/// 1) 试用专区全部商品：读取试用专区全部商品，按关键词 / 价格 / 库存 / 名额等规则过滤；
+///    可立即申请的直接批量提交，今日名额已满但有库存的直接加入 0 点定时申请；
 /// 2) 起始 ID 扫描：从指定活动 ID 起递减 / 递增逐个检查。
+/// 「已申请过」按每个账号自己的 order_trial_id 逐个校验（不是只看第一个账号）。
 /// 与正常试用专区/定时申请完全隔离，日志统一写入石榴共享日志 sl_run.log。
 
 struct SLBatchAccount: Identifiable {
@@ -32,7 +34,9 @@ struct SLBatchConfig {
 struct SLBatchSummary {
     var scanned: Int = 0
     var eligible: Int = 0
+    var scheduled: Int = 0
     var succeeded: Int = 0
+    var alreadyApplied: Int = 0
     var failed: Int = 0
     var cancelled: Bool = false
 }
@@ -70,11 +74,13 @@ struct SLBatchCatalogFetch {
     var warnings: [String] = []
 }
 
-/// 过滤后可申请的商品
+/// 过滤后可申请 / 可定时的商品
 struct SLBatchEligible: Identifiable, Equatable, Sendable {
     var activityId: Int64
     var title: String
     var price: String
+    var img: String = ""
+    var platform: String = ""
     var id: Int64 { activityId }
     var priceText: String {
         let p = price.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -88,6 +94,8 @@ struct SLBatchFilterResult {
     var candidates: Int = 0
     var checked: Int = 0
     var eligible: [SLBatchEligible] = []
+    /// 今日名额已满但有库存，可直接加入 0 点定时申请的商品
+    var midnight: [SLBatchEligible] = []
     var skipped: [String: Int] = [:]
     var failed: Int = 0
     var cancelled: Bool = false
@@ -95,7 +103,7 @@ struct SLBatchFilterResult {
 
     private static let order = [
         "非试用商品", "标题命中屏蔽词", "价格低于下限", "尚未开始", "无库存",
-        "今日名额已满", "已申请过", "详情读取失败"
+        "详情读取失败"
     ]
 
     var skippedDetail: String {
@@ -111,6 +119,7 @@ struct SLBatchFilterResult {
 
     var summaryLine: String {
         var s = "共 \(total) 件，可申请 \(eligible.count) 个"
+        if !midnight.isEmpty { s += "，可 0 点定时 \(midnight.count) 个" }
         let detail = skippedDetail
         if !detail.isEmpty { s += "；跳过：\(detail)" }
         if failed > 0 && (skipped["详情读取失败"] ?? 0) == 0 { s += "；详情失败 \(failed) 个" }
@@ -121,6 +130,7 @@ struct SLBatchFilterResult {
 
 struct SLBatchApplyTally {
     var succeeded: Int = 0
+    var alreadyApplied: Int = 0
     var failed: Int = 0
     var cancelled: Bool = false
 }
@@ -253,53 +263,29 @@ enum SLBatchAccountParser {
     }
 }
 
-/// 拉取试用 / 0 元全部商品列表（用于缓存与一键过滤）
+/// 拉取试用专区全部商品列表（用于缓存与一键过滤）
 enum SLBatchCatalogFetcher {
+    /// 只缓存试用专区的全部商品（不再读取 0 元抢购列表）
     static func fetchAll(session: String?, userId: Int64) async -> SLBatchCatalogFetch {
+        _ = userId
         var map: [Int64: SLBatchCatalogItem] = [:]
         var warnings: [String] = []
         let pageSize = 100
 
-        // 1) 试用专区全部页
         do {
             var page = 1
-            while page <= 12 {
+            while page <= 30 {
                 if Task.isCancelled { break }
                 let res = try await SLAPI.fetchTrialList(session: session, pageIndex: page, pageSize: pageSize)
                 for p in res.items where p.id > 0 {
-                    if let old = map[p.id] {
-                        if !old.fromTrial {
-                            map[p.id] = SLBatchCatalogItem(id: p.id, title: p.title, uPrice: p.uPrice,
-                                                           state: p.state, stock: p.stock, fromTrial: true)
-                        }
-                    } else {
-                        map[p.id] = SLBatchCatalogItem(id: p.id, title: p.title, uPrice: p.uPrice,
-                                                       state: p.state, stock: p.stock, fromTrial: true)
-                    }
-                }
-                if res.items.isEmpty || res.items.count < pageSize || page * pageSize >= res.total { break }
-                page += 1
-            }
-        } catch {
-            warnings.append("试用列表：\(error.localizedDescription)")
-        }
-
-        // 2) 0 元抢购全部页
-        do {
-            var page = 1
-            while page <= 20 {
-                if Task.isCancelled { break }
-                let res = try await SLAPI.fetchZeroList(session: session, userId: userId,
-                                                        pageIndex: page, pageSize: pageSize, states: nil)
-                for p in res.items where p.id > 0 && map[p.id] == nil {
                     map[p.id] = SLBatchCatalogItem(id: p.id, title: p.title, uPrice: p.uPrice,
-                                                   state: p.state, stock: p.stock, fromTrial: false)
+                                                   state: p.state, stock: p.stock, fromTrial: true)
                 }
                 if res.items.isEmpty || res.items.count < pageSize || page * pageSize >= res.total { break }
                 page += 1
             }
         } catch {
-            warnings.append("0元列表：\(error.localizedDescription)")
+            warnings.append("试用专区列表：\(error.localizedDescription)")
         }
 
         return SLBatchCatalogFetch(items: map.values.sorted { $0.id > $1.id }, warnings: warnings)
@@ -330,16 +316,24 @@ enum SLBatchEngine {
                 await log("批量", "ID \(id) 详情读取失败：\(detail.message.isEmpty ? "无返回数据" : detail.message)")
                 continue
             }
-            if let skip = skipCheck(detail, keywords: config.keywords, minPrice: config.minPrice) {
+            switch verdict(detail, keywords: config.keywords, minPrice: config.minPrice) {
+            case .skip(let skip):
                 await log("批量", "ID \(id) 《\(detail.title)》跳过：\(skip.detail)")
                 continue
+            case .midnight:
+                await log("批量", "ID \(id) 《\(detail.title)》今日名额已满但有库存（需 0 点定时申请），当前不立即申请")
+                continue
+            case .eligible:
+                break
             }
 
             summary.eligible += 1
-            let item = SLBatchEligible(activityId: id, title: detail.title, price: detail.uPrice)
+            let item = SLBatchEligible(activityId: id, title: detail.title, price: detail.uPrice,
+                                       img: detail.img, platform: detail.platform)
             await log("批量", "ID \(id) 《\(detail.title)》可申请（\(item.priceText)），提交 \(config.accounts.count) 个账号")
             let tally = await submit(item, accounts: config.accounts, concurrency: config.concurrency, log: log)
             summary.succeeded += tally.succeeded
+            summary.alreadyApplied += tally.alreadyApplied
             summary.failed += tally.failed
             if tally.cancelled { summary.cancelled = true; break }
             try? await Task.sleep(nanoseconds: 120_000_000)
@@ -425,14 +419,20 @@ enum SLBatchEngine {
                     result.skipped["详情读取失败", default: 0] += 1
                     continue
                 }
-                if let skip = skipCheck(detail, keywords: keywords, minPrice: minPrice) {
-                    result.skipped[skip.category, default: 0] += 1
-                    continue
-                }
                 let price = detail.uPrice.trimmingCharacters(in: .whitespacesAndNewlines)
-                result.eligible.append(SLBatchEligible(activityId: detail.activityId,
-                                                       title: detail.title,
-                                                       price: price.isEmpty ? item.uPrice : price))
+                let entry = SLBatchEligible(activityId: detail.activityId,
+                                            title: detail.title,
+                                            price: price.isEmpty ? item.uPrice : price,
+                                            img: detail.img,
+                                            platform: detail.platform)
+                switch verdict(detail, keywords: keywords, minPrice: minPrice) {
+                case .skip(let skip):
+                    result.skipped[skip.category, default: 0] += 1
+                case .midnight:
+                    result.midnight.append(entry)
+                case .eligible:
+                    result.eligible.append(entry)
+                }
             }
             cursor = end
             await onCheck(result.checked, candidates.count)
@@ -440,7 +440,7 @@ enum SLBatchEngine {
         return result
     }
 
-    /// 一键：读取全部商品 → 关键词 / 规则过滤 → 按设定数量批量提交
+    /// 一键：读取试用专区全部商品 → 关键词 / 规则过滤 → 名额已满有库存的直接 0 点定时 → 可申请商品批量提交
     static func runCatalog(accounts: [SLBatchAccount],
                            minPrice: Double,
                            keywords: [String],
@@ -448,12 +448,13 @@ enum SLBatchEngine {
                            concurrency: Int = 5,
                            onProgress: @escaping @MainActor (String) -> Void = { _ in },
                            onCatalog: @escaping @MainActor ([Int64]) -> Void = { _ in },
+                           onScheduleMidnight: @escaping @MainActor ([SLBatchEligible]) async -> Int = { _ in 0 },
                            log: @escaping @MainActor (String, String) -> Void) async -> SLBatchSummary {
         var summary = SLBatchSummary()
         guard let probe = accounts.first else { return summary }
 
-        await log("批量", "一键申请：读取试用 / 0 元全部商品列表…")
-        await onProgress("正在刷新全部商品列表…")
+        await log("批量", "一键申请：读取试用专区全部商品…")
+        await onProgress("正在刷新试用专区商品…")
         let fetch = await SLBatchCatalogFetcher.fetchAll(session: probe.session, userId: probe.serverId)
         for w in fetch.warnings { await log("批量", "⚠ \(w)") }
         if Task.isCancelled {
@@ -463,12 +464,11 @@ enum SLBatchEngine {
         }
         let items = fetch.items
         guard !items.isEmpty else {
-            await log("批量", "未读取到任何商品，请检查网络或账号后重试")
+            await log("批量", "未读取到任何试用商品，请检查网络或账号后重试")
             return summary
         }
         await onCatalog(items.map { $0.id })
-        let trialCount = items.filter { $0.fromTrial }.count
-        await log("批量", "缓存全部商品 \(items.count) 件（试用 \(trialCount) · 0元 \(items.count - trialCount)），开始按屏蔽词与规则过滤…")
+        await log("批量", "缓存试用专区全部商品 \(items.count) 件，开始按屏蔽词与规则过滤…")
         await onProgress("正在过滤 \(items.count) 件商品…")
 
         let filter = await filterCatalog(items: items,
@@ -487,8 +487,26 @@ enum SLBatchEngine {
         await onProgress(filter.summaryLine)
         await log("批量", "过滤完成：\(filter.summaryLine)")
 
+        // 今日名额已满但有库存 → 直接加入 0 点定时申请
+        if !filter.midnight.isEmpty {
+            let targetAt = SLConfig.nextHourApplyAt(nowMs: DXClock.nowServerMs(), hour: 0, minute: 0, second: 0)
+            let jobs = await onScheduleMidnight(filter.midnight)
+            summary.scheduled = filter.midnight.count
+            await log("批量", "⏰ \(filter.midnight.count) 个商品今日名额已满但有库存，已直接加入 0 点定时申请（\(SLConfig.fullDateTime(targetAt))，\(jobs) 条账号任务）")
+            for e in filter.midnight.prefix(15) {
+                await log("批量", "定时 ID \(e.activityId) 《\(e.title)》 \(e.priceText)")
+            }
+            if filter.midnight.count > 15 {
+                await log("批量", "…共 \(filter.midnight.count) 个 0 点定时商品（日志仅列前 15 个）")
+            }
+        }
+
         guard !filter.eligible.isEmpty else {
-            await log("批量", "没有可申请商品，结束")
+            if filter.midnight.isEmpty {
+                await log("批量", "没有可申请商品，结束")
+            } else {
+                await log("批量", "当前没有可立即申请的商品，已完成的 0 点定时会继续等待触发")
+            }
             return summary
         }
         for e in filter.eligible.prefix(30) {
@@ -505,9 +523,10 @@ enum SLBatchEngine {
         }
         for (idx, item) in chosen.enumerated() {
             if Task.isCancelled { summary.cancelled = true; break }
-            await log("批量", "【\(idx + 1)/\(chosen.count)】ID \(item.activityId) 《\(item.title)》 \(item.priceText) 提交 \(accounts.count) 个账号")
+            await log("批量", "【\(idx + 1)/\(chosen.count)】ID \(item.activityId) 《\(item.title)》 \(item.priceText) 逐账号校验并提交 \(accounts.count) 个账号")
             let tally = await submit(item, accounts: accounts, concurrency: concurrency, log: log)
             summary.succeeded += tally.succeeded
+            summary.alreadyApplied += tally.alreadyApplied
             summary.failed += tally.failed
             if tally.cancelled { summary.cancelled = true; break }
             try? await Task.sleep(nanoseconds: 120_000_000)
@@ -515,7 +534,13 @@ enum SLBatchEngine {
         return summary
     }
 
-    // MARK: - 并发提交
+    // MARK: - 并发提交（逐账号校验是否已申请过）
+
+    private enum SubmitOutcome: Sendable {
+        case success(String)
+        case alreadyApplied
+        case failed(String)
+    }
 
     private static func submit(_ item: SLBatchEligible,
                                accounts: [SLBatchAccount],
@@ -528,23 +553,40 @@ enum SLBatchEngine {
             if Task.isCancelled { tally.cancelled = true; break }
             let end = min(cursor + chunkSize, accounts.count)
             let slice = Array(accounts[cursor..<end])
-            let results = await withTaskGroup(of: (String, Bool, String).self) { group in
+            let results = await withTaskGroup(of: (String, SubmitOutcome).self) { group in
                 for acc in slice {
                     group.addTask {
+                        let label = "\(acc.name.isEmpty ? "ID\(acc.serverId)" : acc.name)(\(acc.serverId))"
+                        // order_trial_id 按账号区分：每个账号单独查详情确认是否已申请过，避免漏掉未申请账号或重复提交已申请账号
+                        let detail = await SLAPI.fetchActivityDetail(session: acc.session,
+                                                                      userId: acc.serverId,
+                                                                      activityId: item.activityId)
+                        if detail.ok && detail.orderTrialId > 0 {
+                            return (label, .alreadyApplied)
+                        }
                         let r = await SLAPI.apply(session: acc.session,
                                                   accountId: acc.serverId,
                                                   activityId: item.activityId)
-                        let label = "\(acc.name.isEmpty ? "ID\(acc.serverId)" : acc.name)(\(acc.serverId))"
-                        return (label, r.outcome == .success, r.msg)
+                        if r.outcome == .success { return (label, .success(r.msg)) }
+                        return (label, .failed(r.msg))
                     }
                 }
-                var out: [(String, Bool, String)] = []
+                var out: [(String, SubmitOutcome)] = []
                 for await r in group { out.append(r) }
                 return out
             }
-            for (label, ok, msg) in results {
-                if ok { tally.succeeded += 1 } else { tally.failed += 1 }
-                await log("批量", "ID \(item.activityId) \(label) \(ok ? "✓ 申请成功" : "✗ 申请失败：\(msg.isEmpty ? "未知原因" : msg)")")
+            for (label, outcome) in results {
+                switch outcome {
+                case .success:
+                    tally.succeeded += 1
+                    await log("批量", "ID \(item.activityId) \(label) ✓ 申请成功")
+                case .alreadyApplied:
+                    tally.alreadyApplied += 1
+                    await log("批量", "ID \(item.activityId) \(label) — 已申请过，跳过")
+                case .failed(let msg):
+                    tally.failed += 1
+                    await log("批量", "ID \(item.activityId) \(label) ✗ 申请失败：\(msg.isEmpty ? "未知原因" : msg)")
+                }
             }
             cursor = end
         }
@@ -553,9 +595,16 @@ enum SLBatchEngine {
 
     // MARK: - 申请前检查（不照搬外部脚本，独立实现）
 
-    struct SLBatchSkip {
+    struct SLBatchSkip: Sendable {
         let category: String
         let detail: String
+    }
+
+    enum SLBatchVerdict: Sendable {
+        case skip(SLBatchSkip)
+        case eligible
+        /// 今日名额已满但有库存，可加入 0 点定时申请
+        case midnight
     }
 
     /// 标题命中的第一个屏蔽词（不区分大小写）
@@ -567,29 +616,28 @@ enum SLBatchEngine {
         return nil
     }
 
-    /// 详情级校验：价格、是否开始、试用名额、库存、屏蔽词、是否已申请
-    static func skipCheck(_ d: SLActivityDetail, keywords: [String], minPrice: Double) -> SLBatchSkip? {
+    /// 详情级校验：价格、是否开始、库存、屏蔽词、今日名额。
+    /// 注意：order_trial_id 是「每个账号各自是否已申请」的字段，不能用一个账号的详情代表全部账号，
+    /// 因此这里不做已申请判断，改在提交时对每个账号逐单独查详情校验。
+    static func verdict(_ d: SLActivityDetail, keywords: [String], minPrice: Double) -> SLBatchVerdict {
         if d.title.isEmpty {
-            return SLBatchSkip(category: "详情读取失败", detail: "无商品标题")
+            return .skip(SLBatchSkip(category: "详情读取失败", detail: "无商品标题"))
         }
         if minPrice > 0, let price = Double(d.uPrice), price < minPrice {
-            return SLBatchSkip(category: "价格低于下限", detail: "价格 ¥\(d.uPrice) 低于 ¥\(Int(minPrice))")
+            return .skip(SLBatchSkip(category: "价格低于下限", detail: "价格 ¥\(d.uPrice) 低于 ¥\(Int(minPrice))"))
         }
         if d.state == 4 {
-            return SLBatchSkip(category: "尚未开始", detail: "尚未开始申请")
-        }
-        if d.trialRobState <= 0 {
-            return SLBatchSkip(category: "今日名额已满", detail: "非试用商品或今日名额已满")
-        }
-        if d.countStock <= 0 {
-            return SLBatchSkip(category: "无库存", detail: "库存为 0")
+            return .skip(SLBatchSkip(category: "尚未开始", detail: "尚未开始申请"))
         }
         if let kw = matchedKeyword(d.title, keywords) {
-            return SLBatchSkip(category: "标题命中屏蔽词", detail: "标题命中屏蔽词「\(kw)」")
+            return .skip(SLBatchSkip(category: "标题命中屏蔽词", detail: "标题命中屏蔽词「\(kw)」"))
         }
-        if d.orderTrialId > 0 {
-            return SLBatchSkip(category: "已申请过", detail: "该账号已申请过")
+        if d.countStock <= 0 {
+            return .skip(SLBatchSkip(category: "无库存", detail: "库存为 0"))
         }
-        return nil
+        if d.trialRobState <= 0 {
+            return .midnight
+        }
+        return .eligible
     }
 }
