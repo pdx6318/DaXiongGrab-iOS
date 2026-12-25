@@ -19,7 +19,7 @@ enum DXKeepAliveChannel: String {
     case location = "后台定位"
     case vpn = "VPN 隧道"
 
-    static var current: DXKeepAliveChannel {
+    @MainActor static var current: DXKeepAliveChannel {
         let st = DXStore.shared
         if st.vpnTunnelEnabled { return .vpn }
         if st.audioKeepAliveEnabled { return .audio }

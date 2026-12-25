@@ -28,8 +28,8 @@ jobs:
 
       - name: Auto bump version
         run: |
-          # 从 2.0 起重新计版本：run 61 对应 2.0.0；run 62 失败未出包，run 63 重新对应 2.0.1，之后每次构建末位 +1
-          APP_VERSION="2.0.$((GITHUB_RUN_NUMBER - 62))"
+          # 从 2.0 起重新计版本：run 61 对应 2.0.0；run 62 / run 64 失败未出包，run 65 对应 2.0.2，之后每次构建末位 +1
+          APP_VERSION="2.0.$((GITHUB_RUN_NUMBER - 63))"
           APP_BUILD="$((GITHUB_RUN_NUMBER - 20))"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
           echo "APP_BUILD=$APP_BUILD" >> "$GITHUB_ENV"
