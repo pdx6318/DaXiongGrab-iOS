@@ -71,11 +71,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     private static func shouldAlertOnStop(_ reason: NEProviderStopReason) -> Bool {
         switch reason {
-        case .userInitiated, .none, .providerFailed, .unexpectedDisconnect,
-             .authenticationCanceled, .configurationFailed, .noNetworkAvailable:
-            return true
-        case .sleep, .wake, .idleTimeout, .crashedDisabled, .suppressedByUser:
+        case .sleep, .idleTimeout:
             return false
+        case .userInitiated, .none, .providerFailed, .authenticationCanceled,
+             .configurationFailed, .noNetworkAvailable:
+            return true
         @unknown default:
             return true
         }
