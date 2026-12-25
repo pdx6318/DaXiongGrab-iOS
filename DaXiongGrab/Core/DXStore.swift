@@ -68,11 +68,7 @@ final class DXStore {
 
     private func startTicker() {
         tickTask?.cancel()
-        #if TUNNEL_EXTENSION
         tickTask = Task {
-        #else
-        tickTask = Task { @MainActor in
-        #endif
             while !Task.isCancelled {
                 nowServerMs = DXClock.shared.nowServerMs()
                 try? await Task.sleep(nanoseconds: 500_000_000)
