@@ -1089,7 +1089,7 @@ struct KeywordAlertView: View {
                         if !vpn.isExtensionEmbedded {
                             vpnHint("⚠ 当前安装包未包含后台隧道扩展，请使用完整版本安装包。")
                         } else if !DXShared.isAppGroupAvailable {
-                            vpnHint("⚠ 当前签名未包含后台隧道所需的共享权限，请联系重新签名安装。")
+                            vpnHint("⚠ 当前签名未授予 App Group 共享权限，VPN 通道无法与隧道扩展共享数据；请用支持 App Group 的证书重新签名安装，或改用「低音量音频 / 后台定位」保活。")
                         } else if vpn.status != .connected && !vpn.busy {
                             vpnHint("VPN 通道未连接：请在系统「设置 → VPN」中允许「抢购助手定时任务隧道」，或关闭其他 VPN 后重试。")
                         } else {

@@ -12,11 +12,14 @@ private enum SLBatchScopeMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// 石榴批量试用申请独立页（从首页状态卡的「批量申请」按钮进入）
-/// 栏目均可折叠；支持缓存全部商品过滤后一键申请，或按起始 ID 扫描；日志固定高度可滚动、最新在上、可清空。
+/// 石榴批量试用申请独立页（从「试用专区」页顶部「批量申请」按钮进入）
+/// 栏目均可折叠、长按标题进入排序模式并拖动调整顺序；支持缓存全部商品过滤后一键申请，
+/// 或按起始 ID 扫描；日志固定高度可滚动、最新在上、可清空。
 struct SLBatchApplyView: View {
     @Bindable private var store = SLStore.shared
     @Environment(\.dismiss) private var dismiss
+
+    private static let sectionIDs = ["intro", "scope", "keyword", "account", "log"]
 
     @AppStorage("sl_batch_intro_collapsed") private var introCollapsed = true
     @AppStorage("sl_batch_scope_collapsed") private var scopeCollapsed = false
@@ -102,11 +105,15 @@ struct SLBatchApplyView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                introCard
-                scopeCard
-                keywordCard
-                accountCard
-                logCard
+                DXReorderableStack(page: "sl_batch", allIDs: Self.sectionIDs) { key in
+                    switch key {
+                    case "intro": introCard
+                    case "scope": scopeCard
+                    case "keyword": keywordCard
+                    case "account": accountCard
+                    default: logCard
+                    }
+                }
             }
             .padding()
         }
@@ -769,6 +776,7 @@ private struct BatchSectionHeader: View {
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
+            .dxSortableHeader()
         }
         .buttonStyle(.plain)
     }

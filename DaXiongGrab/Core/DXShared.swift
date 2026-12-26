@@ -5,8 +5,8 @@ import Darwin
 /// 按「全能签」证书实际授予的 App Group 逐个探测可写容器（与参考工程 ios/Shared/ProbeStore.swift 实测方案一致）：
 /// group.c24165f29e30909e.1 ~ .5，取第一个能写入测试文件的容器；都没有时回退到本沙盒 Application Support。
 enum DXShared {
-    /// 与全能签证书实际授予的 App Group 逐字符一致；末尾保留自定义签名的旧组名作兜底
-    static let candidateGroupIDs: [String] = [
+    /// 固定兜底候选：与全能签证书常见 App Group 逐字符一致；末尾保留自定义签名的旧组名
+    private static let fallbackGroupIDs: [String] = [
         "group.c24165f29e30909e.1",
         "group.c24165f29e30909e.2",
         "group.c24165f29e30909e.3",
@@ -14,6 +14,47 @@ enum DXShared {
         "group.c24165f29e30909e.5",
         "group.com.qianggou.zhushou.ios"
     ]
+
+    /// 运行时签名 entitlements 里的 App Group（换签名证书后组名会变，如其他签名工具授权的是别的 group）
+    private static func runtimeEntitlementGroupIDs() -> [String] {
+        guard let h = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_LAZY) else { return [] }
+        defer { dlclose(h) }
+        typealias CreateFn = @convention(c) (CFAllocator?) -> Unmanaged<CFTypeRef>?
+        typealias CopyFn = @convention(c) (CFTypeRef?, CFString, UnsafeMutablePointer<Unmanaged<CFError>?>?) -> Unmanaged<CFTypeRef>?
+        guard let cs = dlsym(h, "SecTaskCreateFromSelf"),
+              let cv = dlsym(h, "SecTaskCopyValueForEntitlement") else { return [] }
+        let create = unsafeBitCast(cs, to: CreateFn.self)
+        let copy = unsafeBitCast(cv, to: CopyFn.self)
+        guard let task = create(nil)?.takeRetainedValue(),
+              let value = copy(task, "com.apple.security.application-groups" as CFString, nil)?.takeRetainedValue() else { return [] }
+        return (value as? [String]) ?? []
+    }
+
+    /// embedded.mobileprovision 里签名实际授予的 App Group 列表（重签时签名工具会写入证书对应的组）
+    private static func provisionEntitlementGroupIDs() -> [String] {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let text = String(data: data, encoding: .isoLatin1),
+              let start = text.range(of: "<?xml"),
+              let end = text.range(of: "</plist>") else { return [] }
+        let xml = String(text[start.lowerBound..<end.upperBound])
+        guard let pd = xml.data(using: .utf8),
+              let plist = (try? PropertyListSerialization.propertyList(from: pd, options: [], format: nil)) as? [String: Any],
+              let ent = plist["Entitlements"] as? [String: Any],
+              let groups = ent["com.apple.security.application-groups"] as? [String] else { return [] }
+        return groups
+    }
+
+    /// 与全能签证书实际授予的 App Group 逐字符一致；末尾保留自定义签名的旧组名作兜底。
+    /// 优先采用当前签名真实授予的组（其他证书签名时组名不同也能命中），再退回固定候选。
+    static let candidateGroupIDs: [String] = {
+        var ids: [String] = []
+        let discovered = runtimeEntitlementGroupIDs() + provisionEntitlementGroupIDs()
+        for id in discovered + fallbackGroupIDs where !id.isEmpty && !ids.contains(id) {
+            ids.append(id)
+        }
+        return ids
+    }()
     /// 主 App 固定 Bundle ID（扩展进程里 Bundle.main.bundleIdentifier 是扩展 ID，设备码 / 授权不能依赖它）
     static let mainBundleID = "com.qianggou.zhushou.ios"
     static let legacyGroupID = "group.com.qianggou.zhushou.ios"

@@ -7,7 +7,7 @@ enum SLRoute: Hashable {
     case trialList
     case search
     case pending(accountID: UUID?, kind: String, orderId: String)
-    /// 批量试用申请入口（首页状态卡「批量申请」按钮）
+    /// 批量试用申请入口（试用专区页「批量申请」按钮；保留路由兼容旧入口）
     case slBatchApply
 }
 
@@ -192,32 +192,12 @@ struct SLHomeView: View {
                     .buttonStyle(.plain)
                 }
             }
-            HStack(spacing: 8) {
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(AppTheme.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                Spacer(minLength: 4)
-                Button {
-                    path.append(.slBatchApply)
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "square.stack.3d.up.fill")
-                            .font(.caption2.weight(.semibold))
-                        Text("批量申请")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(AppTheme.brand)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(AppTheme.brand.opacity(0.12))
-                    .clipShape(Capsule())
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("批量试用申请")
-            }
+            Text(subtitle)
+                .font(.caption)
+                .foregroundStyle(AppTheme.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Divider()
                 .overlay(AppTheme.inputStroke)
             HStack(spacing: 0) {

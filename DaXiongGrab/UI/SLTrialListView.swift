@@ -117,7 +117,25 @@ struct SLTrialListView: View {
                     .font(.caption)
                     .foregroundStyle(AppTheme.textHint)
             }
-            Spacer()
+            Spacer(minLength: 4)
+            NavigationLink {
+                SLBatchApplyView()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.caption2.weight(.semibold))
+                    Text("批量申请")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(AppTheme.brand)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(AppTheme.brand.opacity(0.12))
+                .clipShape(Capsule())
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("批量试用申请")
         }
     }
 

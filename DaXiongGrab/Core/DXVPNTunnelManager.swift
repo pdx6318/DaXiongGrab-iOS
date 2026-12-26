@@ -209,10 +209,11 @@ final class DXVPNTunnelManager {
                 return
             }
             guard DXShared.isAppGroupAvailable else {
-                lastError = "当前签名未包含后台隧道所需的共享权限，无法开启，请联系重新签名安装。"
+                lastError = "当前签名未包含后台隧道所需的共享权限（App Group），无法开启。请用支持该权限的证书重新签名安装，或改用音频 / 定位保活。"
                 DXStore.shared.vpnTunnelEnabled = false
                 DXStore.shared.save()
                 DXStore.shared.logSystem("隧道", "⚠ 开启失败：缺少共享权限，请重新签名安装")
+                DXStore.shared.logSystem("隧道", "诊断 | \(DXShared.signingDiagnostics()) | \(DXShared.groupProbeDiagnostics())")
                 return
             }
             hadConnected = false
