@@ -54,6 +54,7 @@ struct ProductListView: View {
     @State private var chooser: ChooserRequest?
     @State private var toast = ""
     @State private var sessionVerified = false
+    @State private var nowMs: Int64 = DXClock.nowServerMs()
     @FocusState private var searchFocused: Bool
 
     private var scheduler: DXScheduler { DXScheduler.shared }
@@ -128,13 +129,11 @@ struct ProductListView: View {
                             .padding(.top, 40)
                     } else {
                         ForEach(items) { product in
-                            // 每行独立 1 秒节拍：倒计时只重算该行，不带动整张列表随全局时钟刷新
-                            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                ProductRow(product: product,
-                                           scheduledText: scheduledText(for: product),
-                                           onRun: { act(.runNow, on: product) },
-                                           onSchedule: { act(.schedule, on: product) })
-                            }
+                            ProductRow(product: product,
+                                       nowServerMs: nowMs,
+                                       scheduledText: scheduledText(for: product),
+                                       onRun: { act(.runNow, on: product) },
+                                       onSchedule: { act(.schedule, on: product) })
                         }
                         if loadingMore {
                             ProgressView("加载中…").padding()
@@ -157,6 +156,13 @@ struct ProductListView: View {
         .background(AppTheme.bg)
         .navigationTitle("0元购商品")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            // 列表内统一每秒刷新倒计时（不再为每行单独创建 TimelineView，避免嵌套时间线导致偶发闪退）
+            while !Task.isCancelled {
+                nowMs = DXClock.nowServerMs()
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
         .task { await load(reset: true) }
         .onChange(of: filter) { _, _ in
             Task { await load(reset: true) }
@@ -352,12 +358,14 @@ struct ProductListView: View {
                 let result = try await DXAPI.fetchProducts(status: status, keywords: kw, pageNo: nextPage, pageSize: 20, session: session)
                 if let offset = result.offsetMs { DXClock.shared.forceUpdate(offset) }
                 if reset {
-                    items = result.items
+                    var seen = Set<String>()
+                    items = result.items.filter { seen.insert($0.tId).inserted }
                     page = 1
-                    if result.items.isEmpty { exhausted = true }
+                    if items.isEmpty { exhausted = true }
                 } else {
                     let existing = Set(items.map { $0.tId })
-                    let added = result.items.filter { !existing.contains($0.tId) }
+                    var seenPage = existing
+                    let added = result.items.filter { seenPage.insert($0.tId).inserted }
                     items.append(contentsOf: added)
                     page += 1
                     if added.isEmpty || result.items.isEmpty { exhausted = true }
@@ -384,12 +392,11 @@ struct ProductListView: View {
     private func fillStocks(reset: Bool, session: String) async {
         let snapshot: [Product] = reset ? Array(items.prefix(10)) : Array(items.suffix(8))
         for item in snapshot {
+            if Task.isCancelled { break }
             var p = item
             if await DXAPI.fillStock(&p, session: session) {
-                await MainActor.run {
-                    if let idx = items.firstIndex(where: { $0.tId == p.tId }) {
-                        items[idx] = p
-                    }
+                if let idx = items.firstIndex(where: { $0.tId == p.tId }), idx < items.count {
+                    items[idx] = p
                 }
             }
         }
@@ -528,6 +535,7 @@ struct ProductListView: View {
 
 private struct ProductRow: View {
     let product: Product
+    let nowServerMs: Int64
     let scheduledText: String?
     let onRun: () -> Void
     let onSchedule: () -> Void
@@ -555,8 +563,7 @@ private struct ProductRow: View {
     }
 
     var body: some View {
-        let nowServerMs = DXClock.nowServerMs()
-        return HStack(alignment: .top, spacing: 9) {
+        HStack(alignment: .top, spacing: 9) {
             RemoteImageView(url: product.imageURL)
                 .frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 10))

@@ -13,17 +13,15 @@ final class DXImageLoader: @unchecked Sendable {
     private let lock = NSLock()
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
     private let session: URLSession
+    private let cacheDirectory: URL
 
-    private lazy var cacheDirectory: URL = {
+    private init() {
+        memory.totalCostLimit = 48 * 1024 * 1024
         let fm = FileManager.default
         let base = fm.urls(for: .cachesDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
         let dir = base.appendingPathComponent("dx_imgcache", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
-
-    private init() {
-        memory.totalCostLimit = 48 * 1024 * 1024
+        cacheDirectory = dir
         let cfg = URLSessionConfiguration.default
         cfg.urlCache = URLCache(memoryCapacity: 24 * 1024 * 1024, diskCapacity: 120 * 1024 * 1024)
         cfg.requestCachePolicy = .returnCacheDataElseLoad
@@ -112,7 +110,7 @@ final class DXImageLoader: @unchecked Sendable {
         return autoreleasepool {
             let srcOpts: [CFString: Any] = [kCGImageSourceShouldCache: false]
             guard let src = CGImageSourceCreateWithData(data as CFData, srcOpts as CFDictionary) else {
-                return UIImage(data: data)
+                return UIImage(data: data)?.preparingThumbnail(of: CGSize(width: target, height: target))
             }
             let thumbOpts: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -123,7 +121,7 @@ final class DXImageLoader: @unchecked Sendable {
             if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary) {
                 return UIImage(cgImage: cg)
             }
-            return UIImage(data: data)
+            return UIImage(data: data)?.preparingThumbnail(of: CGSize(width: target, height: target))
         }
     }
 

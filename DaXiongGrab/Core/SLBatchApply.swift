@@ -1,9 +1,9 @@
 import Foundation
 
-/// 隐藏功能：石榴批量试用申请
+/// 石榴批量试用申请
 /// 支持两种模式：
 /// 1) 试用专区全部商品：读取试用专区全部商品，按关键词 / 价格 / 库存 / 名额等规则过滤；
-///    可立即申请的直接批量提交，今日名额已满但有库存的直接加入 0 点定时申请；
+///    可立即申请的直接批量提交，今日名额已满但有库存的直接加入定时申请（时间跟随用户设定）；
 /// 2) 起始 ID 扫描：从指定活动 ID 起递减 / 递增逐个检查。
 /// 「已申请过」按每个账号自己的 order_trial_id 逐个校验（不是只看第一个账号）。
 /// 与正常试用专区/定时申请完全隔离，日志统一写入石榴共享日志 sl_run.log。
@@ -94,7 +94,7 @@ struct SLBatchFilterResult {
     var candidates: Int = 0
     var checked: Int = 0
     var eligible: [SLBatchEligible] = []
-    /// 今日名额已满但有库存，可直接加入 0 点定时申请的商品
+    /// 今日名额已满但有库存，可直接加入定时申请的商品
     var midnight: [SLBatchEligible] = []
     var skipped: [String: Int] = [:]
     var failed: Int = 0
@@ -119,7 +119,7 @@ struct SLBatchFilterResult {
 
     var summaryLine: String {
         var s = "共 \(total) 件，可申请 \(eligible.count) 个"
-        if !midnight.isEmpty { s += "，可 0 点定时 \(midnight.count) 个" }
+        if !midnight.isEmpty { s += "，可定时 \(midnight.count) 个" }
         let detail = skippedDetail
         if !detail.isEmpty { s += "；跳过：\(detail)" }
         if failed > 0 && (skipped["详情读取失败"] ?? 0) == 0 { s += "；详情失败 \(failed) 个" }
@@ -321,7 +321,7 @@ enum SLBatchEngine {
                 await log("批量", "ID \(id) 《\(detail.title)》跳过：\(skip.detail)")
                 continue
             case .midnight:
-                await log("批量", "ID \(id) 《\(detail.title)》今日名额已满但有库存（需 0 点定时申请），当前不立即申请")
+                await log("批量", "ID \(id) 《\(detail.title)》今日名额已满但有库存（需定时申请），当前不立即申请")
                 continue
             case .eligible:
                 break
@@ -440,7 +440,7 @@ enum SLBatchEngine {
         return result
     }
 
-    /// 一键：读取试用专区全部商品 → 关键词 / 规则过滤 → 名额已满有库存的直接 0 点定时 → 可申请商品批量提交
+    /// 一键：读取试用专区全部商品 → 关键词 / 规则过滤 → 名额已满有库存的直接定时 → 可申请商品批量提交
     static func runCatalog(accounts: [SLBatchAccount],
                            minPrice: Double,
                            keywords: [String],
@@ -487,17 +487,17 @@ enum SLBatchEngine {
         await onProgress(filter.summaryLine)
         await log("批量", "过滤完成：\(filter.summaryLine)")
 
-        // 今日名额已满但有库存 → 直接加入 0 点定时申请
+        // 今日名额已满但有库存 → 直接加入定时申请
         if !filter.midnight.isEmpty {
             let targetAt = SLConfig.nextHourApplyAt(nowMs: DXClock.nowServerMs(), hour: 0, minute: 0, second: 0)
             let jobs = await onScheduleMidnight(filter.midnight)
             summary.scheduled = filter.midnight.count
-            await log("批量", "⏰ \(filter.midnight.count) 个商品今日名额已满但有库存，已直接加入 0 点定时申请（\(SLConfig.fullDateTime(targetAt))，\(jobs) 条账号任务）")
+            await log("批量", "⏰ \(filter.midnight.count) 个商品今日名额已满但有库存，已直接加入定时申请（\(SLConfig.fullDateTime(targetAt))，\(jobs) 条账号任务）")
             for e in filter.midnight.prefix(15) {
                 await log("批量", "定时 ID \(e.activityId) 《\(e.title)》 \(e.priceText)")
             }
             if filter.midnight.count > 15 {
-                await log("批量", "…共 \(filter.midnight.count) 个 0 点定时商品（日志仅列前 15 个）")
+                await log("批量", "…共 \(filter.midnight.count) 个定时申请商品（日志仅列前 15 个）")
             }
         }
 
@@ -505,7 +505,7 @@ enum SLBatchEngine {
             if filter.midnight.isEmpty {
                 await log("批量", "没有可申请商品，结束")
             } else {
-                await log("批量", "当前没有可立即申请的商品，已完成的 0 点定时会继续等待触发")
+                await log("批量", "当前没有可立即申请的商品，已完成的定时申请会继续等待触发")
             }
             return summary
         }
@@ -603,7 +603,7 @@ enum SLBatchEngine {
     enum SLBatchVerdict: Sendable {
         case skip(SLBatchSkip)
         case eligible
-        /// 今日名额已满但有库存，可加入 0 点定时申请
+        /// 今日名额已满但有库存，可加入定时申请
         case midnight
     }
 

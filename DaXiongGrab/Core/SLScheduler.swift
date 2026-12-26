@@ -560,7 +560,7 @@ final class SLScheduler {
         return count
     }
 
-    /// 批量申请：把「今日名额已满但有库存」的商品直接加入 0 点定时申请（支持 App 账号与粘贴的批量账号）。
+    /// 批量申请：把「今日名额已满但有库存」的商品按 targetAt（跟随用户试用定时设置）加入定时申请（支持 App 账号与粘贴的批量账号）。
     /// 返回值：加入的账号任务条数（商品数 × 账号数）。
     @discardableResult
     func scheduleBatchAtMidnight(products: [SLTrialProduct], accounts: [SLBatchAccount], targetAt: Int64) -> Int {
@@ -571,13 +571,13 @@ final class SLScheduler {
         for product in products {
             for acc in accounts {
                 if let app = store.accounts.first(where: { $0.serverId == acc.serverId && $0.hasSession }) {
-                    let created = store.upsertTrialJob(accountID: app.id, product: product, targetAt: targetAt, lastMsg: "今日名额已满，0点申请")
+                    let created = store.upsertTrialJob(accountID: app.id, product: product, targetAt: targetAt, lastMsg: "今日名额已满，定时申请")
                     if created { createdAny = true }
                 } else {
                     let batch = SLTrialBatchAccount(name: acc.name,
                                                     serverId: acc.serverId,
                                                     session: acc.session.isEmpty ? SLBatchAccountParser.dummySession() : acc.session)
-                    let created = store.upsertBatchTrialJob(batch: batch, product: product, targetAt: targetAt, lastMsg: "今日名额已满，0点申请")
+                    let created = store.upsertBatchTrialJob(batch: batch, product: product, targetAt: targetAt, lastMsg: "今日名额已满，定时申请")
                     if created { createdAny = true }
                 }
                 jobs += 1
@@ -586,7 +586,7 @@ final class SLScheduler {
         }
         if jobs > 0 {
             let action = createdAny ? "已加入" : "已更新"
-            store.log("石榴", "⏰ \(products.count) 个今日名额已满但有库存的商品\(action) 0 点定时申请：将于 \(SLConfig.fullDateTime(targetAt)) 自动申请（\(accounts.count) 个账号）")
+            store.log("石榴", "⏰ \(products.count) 个今日名额已满但有库存的商品\(action)定时申请：将于 \(SLConfig.fullDateTime(targetAt)) 自动申请（\(accounts.count) 个账号）")
         }
         syncKeepAlive()
         return jobs
@@ -849,7 +849,7 @@ final class SLScheduler {
             switch r.outcome {
             case .success:
                 success += 1
-                store.log("批量", "ID \(job.activityId) \(label) ✓ 0 点定时申请成功\(r.msg.isEmpty ? "" : "：\(r.msg)")")
+                store.log("批量", "ID \(job.activityId) \(label) ✓ 定时申请成功\(r.msg.isEmpty ? "" : "：\(r.msg)")")
             case .midnight:
                 rescheduled += 1
                 keepBatch.append(batch)

@@ -14,6 +14,8 @@ final class DXVPNTunnelManager {
     static let shared = DXVPNTunnelManager()
     static let fallbackProviderBundleIdentifier = "com.qianggou.zhushou.ios.tunnel"
     static let vpnDisabledAlertNotification = Notification.Name("dxVPNDisabledAlert")
+    /// VPN 被外部关闭且用户未点通知、手动打开 App：已自动切换为音频保活，界面提示用户
+    static let vpnSwitchedToAudioNotification = Notification.Name("dxVPNSwitchedToAudio")
 
     /// 运行时从实际安装的 .appex/Info.plist 读取真实 Bundle ID（全能签重签改写扩展 ID 后仍能对上）
     static let embeddedTunnelBundleID: String? = {
@@ -43,6 +45,8 @@ final class DXVPNTunnelManager {
     private var lastTakeover = false
     private var hadConnected = false
     private var lastAlertAt: TimeInterval = 0
+    /// 最近一次通过通知点击恢复 VPN 的时间：此时不自动切换音频保活
+    private var notificationRecoveryAt: TimeInterval = 0
     private var pollTask: Task<Void, Never>?
 
     /// 隧道已连接 / 连接中 / 重连中 → 扩展正在接管
@@ -105,10 +109,43 @@ final class DXVPNTunnelManager {
     /// 点击「VPN 通道已关闭」通知进入保活设置后调用：自动重新开启 VPN 通道定时任务，
     /// 状态由实际连接状态驱动（连接中 → 运行中；失败则开关跟随变回关闭）
     func reenableFromNotification() async {
+        notificationRecoveryAt = Date().timeIntervalSince1970
+        DXDeepLinkRouter.shared.clearKeepAlivePending()
         guard !busy else { return }
         await syncFromPreferences()
-        guard !isTakeoverConnected else { return }
+        if isTakeoverConnected {
+            clearExternalClosePending()
+            return
+        }
         await DXKeepAlive.selectChannel(.vpn)
+    }
+
+    /// 清除「VPN 被外部关闭待提示」标记
+    private func clearExternalClosePending() {
+        guard DXStore.shared.vpnExternalClosePending else { return }
+        DXStore.shared.vpnExternalClosePending = false
+        DXStore.shared.save()
+    }
+
+    /// 手动打开 App / 回到前台时调用：若发现 VPN 是被外部原因关闭且用户没点通知，
+    /// 自动切换为「低音量音频」保活，并让界面弹窗说明两种保活的差别。
+    func handleExternalCloseOnForeground() async {
+        await syncFromPreferences()
+        guard DXStore.shared.vpnExternalClosePending else { return }
+        if isTakeoverConnected {
+            clearExternalClosePending()
+            return
+        }
+        // 用户点了通知：交给设置页的 reenableFromNotification 恢复 VPN，不自动切音频
+        if Date().timeIntervalSince1970 - notificationRecoveryAt < 15 { return }
+        if DXDeepLinkRouter.shared.hasPendingKeepAlive { return }
+        guard !busy else { return }
+        DXStore.shared.vpnExternalClosePending = false
+        DXStore.shared.vpnTunnelEnabled = false
+        DXStore.shared.save()
+        DXStore.shared.logSystem("保活", "VPN 通道被外部关闭且未点击通知，已自动切换为音频保活")
+        await DXKeepAlive.selectChannel(.audio)
+        NotificationCenter.default.post(name: Self.vpnSwitchedToAudioNotification, object: nil)
     }
 
     private func startPollIfNeeded() {
@@ -159,6 +196,7 @@ final class DXVPNTunnelManager {
         lastError = ""
         defer { busy = false }
         if enabled {
+            clearExternalClosePending()
             // 三选一兜底：开启 VPN 通道时先停掉音频 / 定位保活
             if DXStore.shared.audioKeepAliveEnabled || DXStore.shared.locationKeepAliveEnabled {
                 DXKeepAlive.shared.setAudioEnabled(false)
@@ -233,6 +271,7 @@ final class DXVPNTunnelManager {
                 status = .disconnected
             }
         } else {
+            clearExternalClosePending()
             do {
                 let m = try await findOrCreateManager()
                 m.isOnDemandEnabled = false
@@ -343,12 +382,18 @@ final class DXVPNTunnelManager {
         let enabled = DXStore.shared.vpnTunnelEnabled
         let takeover = enabled && isTakeoverConnected
         DXTunnelMode.takeoverActive = takeover
-        if enabled && !busy && !isTakeoverConnected &&
-            (status == .disconnected || status == .invalid) {
+        if isTakeoverConnected {
+            if DXStore.shared.vpnExternalClosePending {
+                DXStore.shared.vpnExternalClosePending = false
+                DXStore.shared.save()
+            }
+        } else if enabled && !busy && (status == .disconnected || status == .invalid) {
             if hadConnected {
                 notifyVPNDisabledIfNeeded()
             }
-            // 通道实际未运行：开关状态跟随实际状态变回关闭，避免开关显示开启但 VPN 实际断开
+            // 通道实际未运行：记录「被外部关闭」待下次手动打开 App 时提示并切换音频保活；
+            // 同时开关状态跟随实际状态变回关闭，避免显示开启但 VPN 实际断开
+            DXStore.shared.vpnExternalClosePending = true
             DXStore.shared.vpnTunnelEnabled = false
             DXStore.shared.save()
             DXStore.shared.logSystem("隧道", "VPN 通道当前未运行，保活开关已同步为关闭")

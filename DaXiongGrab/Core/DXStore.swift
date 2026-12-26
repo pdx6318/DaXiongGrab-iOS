@@ -17,6 +17,8 @@ private struct DXSnapshot: Codable {
     var locationKeepAliveEnabled: Bool? = nil
     /// VPN 隧道保活开关（开启后由隧道扩展接管定时任务，上划关闭主 App 仍可执行）
     var vpnTunnelEnabled: Bool? = nil
+    /// VPN 通道曾被外部原因关闭、等待下次手动打开 App 时提示并切换音频保活
+    var vpnExternalClosePending: Bool? = nil
     var alertSettings: DXAlertSettings?
     /// 账号近30天抢购上限（key = 账号 UUID 字符串），旧版数据缺失时为空
     var grabLimits: [String: DXGrabLimit]?
@@ -47,6 +49,8 @@ final class DXStore {
     var locationKeepAliveEnabled: Bool = false
     /// VPN 隧道扩展保活开关（默认关闭）
     var vpnTunnelEnabled: Bool = false
+    /// VPN 通道被外部关闭待提示（跨进程写入，下次手动打开 App 时处理）
+    var vpnExternalClosePending: Bool = false
     /// 关键词提醒配置
     var alertSettings: DXAlertSettings = DXAlertSettings()
     /// 近30天抢购上限：账号 UUID 字符串 → 限制信息
@@ -128,6 +132,7 @@ final class DXStore {
         audioKeepAliveEnabled = snap.audioKeepAliveEnabled ?? true
         locationKeepAliveEnabled = snap.locationKeepAliveEnabled ?? false
         vpnTunnelEnabled = snap.vpnTunnelEnabled ?? false
+        vpnExternalClosePending = snap.vpnExternalClosePending ?? false
         alertSettings = snap.alertSettings ?? DXAlertSettings()
         let now = DXClock.shared.nowServerMs()
         grabLimits = (snap.grabLimits ?? [:]).filter { $0.value.untilMs > now }
@@ -173,6 +178,7 @@ final class DXStore {
                               audioKeepAliveEnabled: audioKeepAliveEnabled,
                               locationKeepAliveEnabled: locationKeepAliveEnabled,
                               vpnTunnelEnabled: vpnTunnelEnabled,
+                              vpnExternalClosePending: vpnExternalClosePending,
                               alertSettings: alertSettings,
                               grabLimits: grabLimits)
         guard let data = try? JSONEncoder().encode(snap) else { return }

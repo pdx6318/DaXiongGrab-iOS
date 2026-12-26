@@ -94,9 +94,15 @@ final class TunnelRuntime {
                                 stamp: DXClock.shared.stamp())
     }
 
-    func stop(_ reason: NEProviderStopReason) {
+    func stop(_ reason: NEProviderStopReason, markExternalClose: Bool = false) {
         TunnelTicker.shared.stop()
         started = false
+        if markExternalClose {
+            // 记录「VPN 被外部原因关闭」：用户若没点通知而是稍后手动打开 App，首页会提示已切换为音频保活
+            DXStore.shared.vpnExternalClosePending = true
+            DXStore.shared.vpnTunnelEnabled = false
+            DXStore.shared.save()
+        }
         SharedLog.shared.append(.system, account: "隧道",
                                 text: "VPN 通道已停止，定时任务已保存",
                                 stamp: DXClock.shared.stamp())

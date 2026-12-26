@@ -39,6 +39,15 @@ final class DXDeepLinkRouter {
         keepAliveFocusPending = true
     }
 
+    /// 是否还有待消费的「点击 VPN 关闭通知直达保活开关」意图
+    var hasPendingKeepAlive: Bool { keepAliveTabPending || keepAliveFocusPending }
+
+    /// 清除待处理意图（通知点击已由设置页处理）
+    func clearKeepAlivePending() {
+        keepAliveTabPending = false
+        keepAliveFocusPending = false
+    }
+
     /// 根标签页消费一次：是否切换到「设置」标签
     func takeKeepAliveTab() -> Bool {
         guard keepAliveTabPending else { return false }

@@ -43,9 +43,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         // 主 App 被上划关闭后进程已不存在，VPN 被系统 / 其他 VPN 抢占关闭时只有扩展能发提醒。
         // 主 App 主动关闭前会先把共享状态里的 vpnTunnelEnabled 置为 false，据此区分「主动关闭」与「被关闭」。
+        var externalClose = false
         if Self.shouldAlertOnStop(reason) {
             let stillEnabled = Self.readVPNSwitchFromSharedState()
             if stillEnabled {
+                externalClose = true
                 DXLocalNotifier.postVPNDisabled()
                 SharedLog.shared.append(.system, account: "隧道",
                                         text: "⚠ VPN 通道已关闭，后台定时任务已停止，请重新开启或切换其他保活通道",
@@ -54,7 +56,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
         TunnelTicker.shared.stop()
         Task { @DXEngineActor in
-            TunnelRuntime.shared.stop(reason)
+            TunnelRuntime.shared.stop(reason, markExternalClose: externalClose)
         }
         completionHandler()
     }

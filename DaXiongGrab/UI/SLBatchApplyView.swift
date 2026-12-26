@@ -12,7 +12,7 @@ private enum SLBatchScopeMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// 隐藏功能：石榴批量试用申请独立页（长按「石榴抢购」首页的「空闲中」状态卡进入）
+/// 石榴批量试用申请独立页（从首页状态卡的「批量申请」按钮进入）
 /// 栏目均可折叠；支持缓存全部商品过滤后一键申请，或按起始 ID 扫描；日志固定高度可滚动、最新在上、可清空。
 struct SLBatchApplyView: View {
     @Bindable private var store = SLStore.shared
@@ -69,6 +69,12 @@ struct SLBatchApplyView: View {
         SLBatchAccountParser.splitKeywords(keywordsText).count
     }
 
+    /// 当前生效的试用定时申请时间文案（用户自定义优先，否则跟随默认 00:01）
+    private var scheduleTimeLabel: String {
+        SLConfig.trialApplyTimeLabel(custom: store.trialApplyCustom, hour: store.trialApplyHour,
+                                     minute: store.trialApplyMinute, second: store.trialApplySecond)
+    }
+
     private var scopeSubtitle: String {
         if refreshing { return "刷新缓存中…" }
         if filtering { return filterStatus.isEmpty ? "过滤中…" : filterStatus }
@@ -87,7 +93,7 @@ struct SLBatchApplyView: View {
         if running { return "运行中…" }
         guard summary.scanned > 0 else { return "" }
         var parts = ["可申请 \(summary.eligible)", "成功 \(summary.succeeded)"]
-        if summary.scheduled > 0 { parts.insert("0点定时 \(summary.scheduled)", at: 1) }
+        if summary.scheduled > 0 { parts.insert("定时申请 \(summary.scheduled)", at: 1) }
         if summary.alreadyApplied > 0 { parts.append("已申请跳过 \(summary.alreadyApplied)") }
         parts.append("失败 \(summary.failed)")
         return parts.joined(separator: " · ")
@@ -134,9 +140,9 @@ struct SLBatchApplyView: View {
 
     private var introCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            BatchSectionHeader(title: "隐藏功能 · 批量试用申请", subtitle: "", collapsed: $introCollapsed)
+            BatchSectionHeader(title: "批量试用申请", subtitle: "", collapsed: $introCollapsed)
             if !introCollapsed {
-                Text("只读取试用专区全部商品，按价格、屏蔽词、库存、试用名额过滤：可立即申请的直接批量提交（每个账号单独校验是否已申请过）；今日名额已满但有库存的商品会直接加入 0 点定时申请。也可以切回「起始 ID 扫描」逐个检查。全过程写入石榴运行日志。")
+                Text("只读取试用专区全部商品，按价格、屏蔽词、库存、试用名额过滤：可立即申请的直接批量提交（每个账号单独校验是否已申请过）；今日名额已满但有库存的商品会按设定的试用申请时间直接加入定时申请。也可以切回「起始 ID 扫描」逐个检查。全过程写入石榴运行日志。")
                     .font(.caption)
                     .foregroundStyle(AppTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -231,11 +237,11 @@ struct SLBatchApplyView: View {
                             FilterEligiblePreview(title: "可立即申请", items: f.eligible)
                         }
                         if !f.midnight.isEmpty {
-                            FilterEligiblePreview(title: "今日名额已满但有库存 · 一键申请时直接加入 0 点定时", items: f.midnight)
+                            FilterEligiblePreview(title: "今日名额已满但有库存 · 一键申请时直接加入定时申请（\(scheduleTimeLabel)）", items: f.midnight)
                         }
                     }
 
-                    Text("无需填写起始 ID：只读取试用专区全部商品，按标题屏蔽词、最低价、库存、试用名额过滤；已申请过按每个账号单独校验，今日名额已满但有库存的直接加入 0 点定时申请。默认屏蔽词已按参考脚本全部加入，可在下方「关键词屏蔽」里折叠查看或增删。")
+                    Text("无需填写起始 ID：只读取试用专区全部商品，按标题屏蔽词、最低价、库存、试用名额过滤；已申请过按每个账号单独校验，今日名额已满但有库存的直接按「\(scheduleTimeLabel)」加入定时申请。默认屏蔽词已按参考脚本全部加入，可在下方「关键词屏蔽」里折叠查看或增删。")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textHint)
                         .fixedSize(horizontal: false, vertical: true)
@@ -282,7 +288,7 @@ struct SLBatchApplyView: View {
                                 .disabled(running)
                         }
                     }
-                    Text("共扫描设定个数的活动 ID；价格低于下限、屏蔽命中、库存为 0、非试用会自动跳过；今日名额已满但有库存的会提示可 0 点定时。")
+                    Text("共扫描设定个数的活动 ID；价格低于下限、屏蔽命中、库存为 0、非试用会自动跳过；今日名额已满但有库存的会提示可加入定时申请。")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textHint)
                         .fixedSize(horizontal: false, vertical: true)
@@ -324,13 +330,13 @@ struct SLBatchApplyView: View {
                     }
                 }
                 if running || summary.scanned > 0 {
-                    Text("扫描 \(summary.scanned) 个 · 可申请 \(summary.eligible) 个\(summary.scheduled > 0 ? " · 0点定时 \(summary.scheduled) 个" : "") · 成功 \(summary.succeeded) 次\(summary.alreadyApplied > 0 ? " · 已申请过跳过 \(summary.alreadyApplied) 次" : "") · 失败 \(summary.failed) 次\(summary.cancelled ? " · 已停止" : "")")
+                    Text("扫描 \(summary.scanned) 个 · 可申请 \(summary.eligible) 个\(summary.scheduled > 0 ? " · 定时申请 \(summary.scheduled) 个" : "") · 成功 \(summary.succeeded) 次\(summary.alreadyApplied > 0 ? " · 已申请过跳过 \(summary.alreadyApplied) 次" : "") · 失败 \(summary.failed) 次\(summary.cancelled ? " · 已停止" : "")")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(AppTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if mode == .catalog {
-                    Text(running ? "正在刷新试用专区 → 过滤可申请 → 名额已满有库存的直接 0 点定时 → 逐账号校验并批量提交；可随时停止。" : "点击后会先刷新试用专区并过滤：可立即申请的按设定数量提交给所选账号（逐账号跳过已申请过的），今日名额已满但有库存的直接加入 0 点定时申请。")
+                    Text(running ? "正在刷新试用专区 → 过滤可申请 → 名额已满有库存的直接定时 → 逐账号校验并批量提交；可随时停止。" : "点击后会先刷新试用专区并过滤：可立即申请的按设定数量提交给所选账号（逐账号跳过已申请过的），今日名额已满但有库存的直接按「\(scheduleTimeLabel)」加入定时申请。")
                         .font(.caption2)
                         .foregroundStyle(AppTheme.textHint)
                         .fixedSize(horizontal: false, vertical: true)
@@ -618,10 +624,10 @@ struct SLBatchApplyView: View {
                 self.store.log("批量", "…共 \(result.eligible.count) 个可申请商品（日志仅列前 30 个）")
             }
             for e in result.midnight.prefix(30) {
-                self.store.log("批量", "可 0 点定时 ID \(e.activityId) 《\(e.title)》 \(e.priceText)")
+                self.store.log("批量", "可定时申请 ID \(e.activityId) 《\(e.title)》 \(e.priceText)")
             }
             if result.midnight.count > 30 {
-                self.store.log("批量", "…共 \(result.midnight.count) 个可 0 点定时商品（日志仅列前 30 个）")
+                self.store.log("批量", "…共 \(result.midnight.count) 个可定时申请商品（日志仅列前 30 个）")
             }
         }
     }
@@ -678,7 +684,14 @@ struct SLBatchApplyView: View {
                         self.catalogHint = "缓存 \(ids.count) 件 · 更新于 \(SLConfig.clock(self.store.catalogUpdatedAt))"
                     },
                     onScheduleMidnight: { items in
-                        let targetAt = SLConfig.nextHourApplyAt(nowMs: DXClock.nowServerMs(), hour: 0, minute: 0, second: 0)
+                        let targetAt = SLConfig.nextTrialApplyAt(
+                            nowMs: DXClock.nowServerMs(),
+                            custom: self.store.trialApplyCustom,
+                            hour: self.store.trialApplyHour,
+                            minute: self.store.trialApplyMinute,
+                            second: self.store.trialApplySecond,
+                            msg: "请0点再来"
+                        )
                         let products = items.map { e in
                             SLTrialProduct(id: e.activityId, title: e.title, img: e.img, platform: e.platform,
                                            uPrice: "", rPayment: e.price, stock: 0, state: 0, type: 0)
@@ -692,9 +705,9 @@ struct SLBatchApplyView: View {
                 self.summary = result
                 self.running = false
                 var statusLine = "本次过滤 \(result.scanned) 件，可申请 \(result.eligible) 个"
-                if result.scheduled > 0 { statusLine += "，0 点定时 \(result.scheduled) 个" }
+                if result.scheduled > 0 { statusLine += "，定时申请 \(result.scheduled) 个" }
                 self.filterStatus = result.scanned > 0 ? statusLine : ""
-                self.store.log("批量", "结束：扫描 \(result.scanned) 个，可申请 \(result.eligible) 个，0 点定时 \(result.scheduled) 个，成功 \(result.succeeded) 次，已申请过跳过 \(result.alreadyApplied) 次，失败 \(result.failed) 次\(result.cancelled ? "（已手动停止）" : "")")
+                self.store.log("批量", "结束：扫描 \(result.scanned) 个，可申请 \(result.eligible) 个，定时申请 \(result.scheduled) 个，成功 \(result.succeeded) 次，已申请过跳过 \(result.alreadyApplied) 次，失败 \(result.failed) 次\(result.cancelled ? "（已手动停止）" : "")")
             }
 
         case .range:

@@ -7,7 +7,7 @@ enum SLRoute: Hashable {
     case trialList
     case search
     case pending(accountID: UUID?, kind: String, orderId: String)
-    /// 隐藏入口：长按首页「空闲中」状态卡进入批量试用申请
+    /// 批量试用申请入口（首页状态卡「批量申请」按钮）
     case slBatchApply
 }
 
@@ -22,7 +22,7 @@ struct SLImageView: View {
     }
 }
 
-/// 底部标签「石榴抢购」首页：独立模块（账号 / 0元抢购预约 / 试用定时 / 日志），与大熊模块完全分开
+/// 底部标签「石榴惠选」首页：独立模块（账号 / 0元抢购预约 / 试用定时 / 日志），与大熊模块完全分开
 struct SLHomeView: View {
     @Bindable private var store = SLStore.shared
     @Bindable private var scheduler = SLScheduler.shared
@@ -64,7 +64,7 @@ struct SLHomeView: View {
                 .padding()
             }
             .background(AppTheme.bg)
-            .navigationTitle("石榴抢购")
+            .navigationTitle("石榴惠选")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: SLRoute.self) { route in
                 switch route {
@@ -192,11 +192,32 @@ struct SLHomeView: View {
                     .buttonStyle(.plain)
                 }
             }
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(AppTheme.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            HStack(spacing: 8) {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 4)
+                Button {
+                    path.append(.slBatchApply)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.caption2.weight(.semibold))
+                        Text("批量申请")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(AppTheme.brand)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(AppTheme.brand.opacity(0.12))
+                    .clipShape(Capsule())
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("批量试用申请")
+            }
             Divider()
                 .overlay(AppTheme.inputStroke)
             HStack(spacing: 0) {
@@ -210,12 +231,6 @@ struct SLHomeView: View {
             }
         }
         .dxCard()
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.7).onEnded { _ in
-                path.append(.slBatchApply)
-            }
-        )
     }
 
     private func statusEntry(icon: String, title: String, action: @escaping () -> Void) -> some View {

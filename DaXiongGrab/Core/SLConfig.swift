@@ -253,6 +253,21 @@ enum SLConfig {
         return nextHourApplyAt(nowMs: now, hour: hour, minute: 1)
     }
 
+    /// 试用定时申请目标时间：用户在「定时申请时间」里设置了自定义时间时严格使用该 HH:mm:ss；
+    /// 未设置时与普通试用申请一致，按接口提示取下一个整点（默认 00:01）。
+    static func nextTrialApplyAt(nowMs: Int64, custom: Bool, hour: Int, minute: Int, second: Int,
+                                 msg: String = "请0点再来") -> Int64 {
+        resolveRetryAt(msg: msg, now: nowMs,
+                       customHour: custom ? hour : nil,
+                       customMinute: custom ? minute : nil,
+                       customSecond: custom ? second : nil)
+    }
+
+    /// 界面展示用：当前生效的试用定时申请时间文案
+    static func trialApplyTimeLabel(custom: Bool, hour: Int, minute: Int, second: Int) -> String {
+        custom ? trialTimeText(hour: hour, minute: minute, second: second) : "默认 00:01"
+    }
+
     /// 解析「请X点再来 / 请10:00再来 / 请十点后再来」里的小时（0-23），解析不到返回 -1
     static func parseRetryHour(_ msg: String) -> Int {
         let t = msg.replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)

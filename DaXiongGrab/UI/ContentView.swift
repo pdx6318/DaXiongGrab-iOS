@@ -62,7 +62,7 @@ struct ContentView: View {
                 .padding()
             }
             .background(AppTheme.bg)
-            .navigationTitle("大熊抢购")
+            .navigationTitle("淘大熊")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(item: $h5Target) { target in
                 H5CenterView(account: target.account, kind: target.kind)
@@ -428,18 +428,20 @@ struct ContentView: View {
 
 }
 
-/// 底部标签：抢购（大熊模块） + 石榴抢购（独立模块） + 设置（关键词提醒 / PushPlus，两模块共用）
+/// 底部标签：淘大熊 + 石榴惠选（独立模块） + 设置（关键词提醒 / PushPlus，两模块共用）
 struct RootTabView: View {
     @State private var selectedTab = 0
+    @State private var showVPNSwitchedAlert = false
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable private var deepLink = DXDeepLinkRouter.shared
 
     var body: some View {
         TabView(selection: $selectedTab) {
             ContentView()
-                .tabItem { Label("大熊抢购", systemImage: "flame.fill") }
+                .tabItem { Label("淘大熊", systemImage: "flame.fill") }
                 .tag(0)
             SLHomeView()
-                .tabItem { Label("石榴抢购", systemImage: "bag.fill") }
+                .tabItem { Label("石榴惠选", systemImage: "bag.fill") }
                 .tag(1)
             KeywordAlertView()
                 .tabItem { Label("设置", systemImage: "gearshape.fill") }
@@ -457,6 +459,20 @@ struct RootTabView: View {
         }
         .onAppear {
             consumeKeepAliveDeepLink()
+            scheduleExternalCloseCheck(delayNs: 1_200_000_000)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                scheduleExternalCloseCheck(delayNs: 900_000_000)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: DXVPNTunnelManager.vpnSwitchedToAudioNotification)) { _ in
+            showVPNSwitchedAlert = true
+        }
+        .alert("VPN 通道已关闭，已切换为音频保活", isPresented: $showVPNSwitchedAlert) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("检测到 VPN 通道被系统或其他 VPN 关闭，且没有点击关闭通知，已自动切换为「低音量音频」保活，定时任务会继续运行。\n\n两种保活的区别：\n• 音频保活：App 被上划彻底关闭后会被系统终止，只能在收到提醒通知并点击后补执行；\n• VPN 通道：上划关闭主 App 后仍由系统扩展准点执行定时任务。\n\n如需恢复 VPN 通道：请先关闭其他 VPN，再到「设置 → 后台保活（三选一）」重新打开 VPN 通道开关。")
         }
     }
 
@@ -464,6 +480,15 @@ struct RootTabView: View {
     private func consumeKeepAliveDeepLink() {
         guard deepLink.takeKeepAliveTab() else { return }
         selectedTab = 2
+    }
+
+    /// 手动打开 App / 回到前台后稍等片刻再检查：给「点击通知」的深链留出处理时间
+    private func scheduleExternalCloseCheck(delayNs: UInt64) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard scenePhase == .active else { return }
+            await DXVPNTunnelManager.shared.handleExternalCloseOnForeground()
+        }
     }
 }
 
